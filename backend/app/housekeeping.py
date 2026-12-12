@@ -103,6 +103,13 @@ def assign_task(task: Task, assignee: str | None) -> None:
     task.assignee = assignee
 
 
+def take_task(task: Task, cleaner: str) -> None:
+    """A cleaner picks up unassigned work. Unlike assign_task, it never takes work from someone else."""
+    if task.assignee is not None and task.assignee != cleaner:
+        raise HTTPException(409, f"{task.assignee} already took this. Pick another room.")
+    assign_task(task, cleaner)
+
+
 # ---------- booking updates (may repeat or arrive late) ----------
 
 def to_utc(moment: datetime) -> datetime:

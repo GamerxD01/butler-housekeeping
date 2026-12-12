@@ -12,15 +12,21 @@
   clears when the guest checks out, so no extra table is needed.
 - **Booking updates:** a repeated `event_id` is ignored; an update older than the room's latest change is ignored.
   Board actions count as changes too, so a late update can't undo what staff just did.
+- **A cleaner can have several rooms**, as housekeepers usually do in a shift. The assign buttons show how many
+  rooms each person already has, so a supervisor can spread the work evenly.
+- **Two views, no log-in.** The first screen asks who is using the phone: the manager gets the full board,
+  a cleaner gets their own jobs and a "Take" button for free ones. It isn't a log-in, and isn't meant to be
+  security: the brief asks for a link anyone can use without an account. Taking a job someone else already has
+  is refused, so two cleaners can't grab the same room.
 - **Phone first.** One main action per sheet, 44 px+ touch targets, check-out needs a second tap,
   loading, empty and error states on every screen.
-- **Left out on purpose:** log-in, editing rooms and cleaners, undo, live push updates (the board refreshes
+- **Left out on purpose:** real log-in, editing rooms and cleaners, undo, live push updates (the board refreshes
   every 15 seconds and when the tab regains focus).
 
 ## What I'd do next
 
 - Push updates (server-sent events) instead of polling.
-- Staff log-in, so "who did it" comes from the account, not a button.
+- Real staff log-in, so each view and "who did it" come from an account the server checks, not a choice on the phone.
 - A log of every change to a room, which would also make undo safe.
 - Database migrations (Alembic) instead of `create_all`.
 

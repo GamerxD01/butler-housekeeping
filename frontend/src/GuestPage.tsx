@@ -33,13 +33,13 @@ export default function GuestPage({ roomNumber }: { roomNumber: string }) {
     <main className="guest">
       <div className="stack-6">
         <span className="muted">Room {roomNumber}</span>
-        <h1>What can we bring or change for you?</h1>
+        <h1>How can we help?</h1>
       </div>
 
       {loadError && <p className="form-error" role="alert">{loadError}</p>}
       {!room && !loadError && <p className="muted" aria-busy="true">Loading…</p>}
       {room && room.status !== 'occupied' && (
-        <p className="muted">This room has no guest checked in right now, so requests are switched off.</p>
+        <p className="muted">No guest is checked in to this room.</p>
       )}
 
       {room?.status === 'occupied' && !sent && (
@@ -51,14 +51,13 @@ export default function GuestPage({ roomNumber }: { roomNumber: string }) {
             rows={5}
             maxLength={1000}
             value={text}
-            placeholder="For example: two more pillows, and please clean after 2 pm"
+            placeholder="Two more pillows, please"
             onChange={(e) => setText(e.target.value)}
           />
           <button className="primary" disabled={busy || !text.trim()}>
-            {busy ? 'Sending…' : 'Send to housekeeping'}
+            {busy ? 'Sending…' : 'Send'}
           </button>
           {error && <p className="form-error" role="alert">{error}</p>}
-          <p className="muted small">A member of staff reads anything we're not sure about.</p>
         </form>
       )}
 
@@ -66,7 +65,7 @@ export default function GuestPage({ roomNumber }: { roomNumber: string }) {
         <div className="stack-16" role="status">
           <div className="sent-head">
             <span className="sent-icon"><Check /></span>
-            <strong>{sent.status === 'processed' ? "Sent. Here's what we noted:" : 'Sent. A member of staff will read your message.'}</strong>
+            <strong>Sent</strong>
           </div>
           {sent.tasks.length > 0 && (
             <ul className="sent-list">
@@ -75,7 +74,7 @@ export default function GuestPage({ roomNumber }: { roomNumber: string }) {
               ))}
             </ul>
           )}
-          <button className="secondary" onClick={() => setSent(null)}>Ask for something else</button>
+          <button className="secondary" onClick={() => setSent(null)}>New request</button>
         </div>
       )}
     </main>

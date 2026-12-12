@@ -1,28 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError, type Room, type RoomStatus } from './api'
-import { summary, today } from './format'
+import { roomsPerCleaner, summary, today } from './format'
 import { Chevron } from './icons'
 import ReviewPage from './ReviewPage'
 import RoomSheet from './RoomSheet'
 
-const COLUMNS: { status: RoomStatus; label: string; hint: string; emptyTitle: string; emptyText: string }[] = [
-  {
-    status: 'dirty', label: 'Dirty', hint: 'Rooms to clean. Guests arriving today come first.',
-    emptyTitle: 'Every room is clean', emptyText: 'When a guest checks out, the room shows up here.',
-  },
-  {
-    status: 'occupied', label: 'Occupied', hint: 'Guests are in these rooms.',
-    emptyTitle: 'No guests in', emptyText: 'Rooms show up here when a guest checks in.',
-  },
-  {
-    status: 'ready', label: 'Ready', hint: 'Clean and ready for the next guest.',
-    emptyTitle: 'No rooms ready yet', emptyText: 'Rooms show up here once they are cleaned.',
-  },
+const COLUMNS: { status: RoomStatus; label: string; empty: string }[] = [
+  { status: 'dirty', label: 'Dirty', empty: 'No dirty rooms' },
+  { status: 'occupied', label: 'Occupied', empty: 'No occupied rooms' },
+  { status: 'ready', label: 'Ready', empty: 'No rooms ready' },
 ]
 
 const REFRESH_MS = 15_000
 
-export default function Board() {
+export default function Board({ onSwitch }: { onSwitch: () => void }) {
   const [rooms, setRooms] = useState<Room[] | null>(null)
   const [reviewCount, setReviewCount] = useState(0)
   const [cleaners, setCleaners] = useState<string[]>([])
@@ -79,14 +70,17 @@ export default function Board() {
   return (
     <div className="page">
       <header className="board-header">
-        <h1>Housekeeping</h1>
-        <span className="muted">{today()}</span>
+        <div className="stack-4">
+          <h1>Housekeeping</h1>
+          <span className="muted small">{today()}</span>
+        </div>
+        <button className="link" onClick={onSwitch}>Switch</button>
       </header>
 
       {reviewCount > 0 && (
         <button className="review-bar" onClick={() => setReviewing(true)}>
           <span className="count">{reviewCount}</span>
-          <span className="grow">{reviewCount === 1 ? 'Guest request needs a look' : 'Guest requests need a look'}</span>
+          <span className="grow">{reviewCount === 1 ? 'Guest request to check' : 'Guest requests to check'}</span>
           <Chevron size={20} />
         </button>
       )}
@@ -124,7 +118,6 @@ export default function Board() {
                     <span className={`dot ${c.status}`} />{c.label}
                     {list && <span className="tab-count">{list.length}</span>}
                   </h2>
-                  <p className="hint">{c.hint}</p>
                   {!list ? (
                     <ul className="room-list" aria-busy="true" aria-label="Loading rooms">
                       {[0, 1, 2].map((i) => (
@@ -133,8 +126,7 @@ export default function Board() {
                     </ul>
                   ) : list.length === 0 ? (
                     <div className="panel empty">
-                      <strong>{c.emptyTitle}</strong>
-                      <p className="muted">{c.emptyText}</p>
+                      <span className="muted">{c.empty}</span>
                     </div>
                   ) : (
                     <ul className="room-list">
@@ -147,8 +139,10 @@ export default function Board() {
                               <span className="room-lines">
                                 <strong>{line1}</strong>
                                 <span className="muted">{line2}</span>
+                                {room.arriving_today && room.status !== 'occupied' && (
+                                  <span className="pill occupied">Guest arriving today</span>
+                                )}
                               </span>
-                              {room.arriving_today && room.status !== 'occupied' && <span className="pill occupied">Arriving</span>}
                               <span className="chevron"><Chevron /></span>
                             </button>
                           </li>
@@ -164,7 +158,7 @@ export default function Board() {
       )}
 
       {selected && (
-        <RoomSheet room={selected} cleaners={cleaners} onClose={() => setOpenRoom(null)} onChanged={changed} />
+        <RoomSheet room={selected} cleaners={cleaners} load={roomsPerCleaner(rooms ?? [])} onClose={() => setOpenRoom(null)} onChanged={changed} />
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

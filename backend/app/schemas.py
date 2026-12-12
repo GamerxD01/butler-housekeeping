@@ -50,6 +50,10 @@ class AssignTask(BaseModel):
     assignee: str | None = Field(description="A name from /api/cleaners, or null to unassign.")
 
 
+class TakeTask(BaseModel):
+    cleaner: str
+
+
 class NewGuestRequest(BaseModel):
     text: str = Field(min_length=1, max_length=1000)
 

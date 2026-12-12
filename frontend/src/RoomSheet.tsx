@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, type Room, type Task } from './api'
-import { cleaningTask, notes, onDay, requests, when } from './format'
+import { cleaningTask, notes, onDay, roomCount, requests, when } from './format'
 import { Check, Close } from './icons'
 
 type Props = {
   room: Room
   cleaners: string[]
+  load: Record<string, number> // rooms each cleaner already has
   onClose: () => void
   onChanged: (message?: string) => void
 }
@@ -13,7 +14,7 @@ type Props = {
 const STATUS_LABEL = { occupied: 'Occupied', dirty: 'Dirty', ready: 'Ready' }
 
 /** Details and actions for one room, shown as a sheet from the bottom of the screen. */
-export default function RoomSheet({ room, cleaners, onClose, onChanged }: Props) {
+export default function RoomSheet({ room, cleaners, load, onClose, onChanged }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -63,8 +64,8 @@ export default function RoomSheet({ room, cleaners, onClose, onChanged }: Props)
           <button className="icon-button" aria-label="Close" onClick={onClose}><Close /></button>
         </div>
 
-        {room.status === 'dirty' && <Dirty room={room} cleaners={cleaners} busy={busy} run={run} />}
-        {room.status === 'occupied' && <Occupied room={room} cleaners={cleaners} busy={busy} run={run} />}
+        {room.status === 'dirty' && <Dirty room={room} cleaners={cleaners} load={load} busy={busy} run={run} />}
+        {room.status === 'occupied' && <Occupied room={room} cleaners={cleaners} load={load} busy={busy} run={run} />}
         {room.status === 'ready' && <Ready room={room} busy={busy} run={run} />}
 
         {error && <p className="form-error" role="alert">{error}</p>}
@@ -75,17 +76,19 @@ export default function RoomSheet({ room, cleaners, onClose, onChanged }: Props)
 
 type Run = (action: () => Promise<unknown>, message?: string, close?: boolean) => Promise<void>
 
-function Dirty({ room, cleaners, busy, run }: { room: Room; cleaners: string[]; busy: boolean; run: Run }) {
+type People = { cleaners: string[]; load: Record<string, number> }
+
+function Dirty({ room, cleaners, load, busy, run }: People & { room: Room; busy: boolean; run: Run }) {
   const task = cleaningTask(room)
-  if (!task) return <p className="muted">There is no cleaning task for this room.</p>
+  if (!task) return <p className="muted">No cleaning task</p>
   return (
     <>
       <div className="divided stack-4">
         <strong className="text-17">{task.title}</strong>
-        <span className="muted">Added when the guest checked out at {when(task.created_at)}.</span>
+        <span className="muted">Checked out {when(task.created_at)}</span>
       </div>
       <fieldset className="stack-10" disabled={busy}>
-        <legend className="label">Who is cleaning?</legend>
+        <legend className="label">Assign a cleaner</legend>
         <div className="choice-grid">
           {cleaners.map((name) => (
             <button
@@ -94,8 +97,8 @@ function Dirty({ room, cleaners, busy, run }: { room: Room; cleaners: string[]; 
               aria-pressed={task.assignee === name}
               onClick={() => run(() => api.assign(task.id, task.assignee === name ? null : name))}
             >
-              {task.assignee === name && <Check />}
-              {name}
+              <span className="choice-name">{task.assignee === name && <Check />}{name}</span>
+              <span className="choice-load">{roomCount(load[name])}</span>
             </button>
           ))}
         </div>
@@ -104,13 +107,12 @@ function Dirty({ room, cleaners, busy, run }: { room: Room; cleaners: string[]; 
         <button className="primary green" disabled={busy} onClick={() => run(() => api.complete(task.id), `Room ${room.number} is ready`, true)}>
           <Check size={22} /> Mark cleaned
         </button>
-        <span className="muted center small">The room moves to Ready.</span>
       </div>
     </>
   )
 }
 
-function Occupied({ room, cleaners, busy, run }: { room: Room; cleaners: string[]; busy: boolean; run: Run }) {
+function Occupied({ room, cleaners, load, busy, run }: People & { room: Room; busy: boolean; run: Run }) {
   const [confirming, setConfirming] = useState(false)
 
   useEffect(() => {
@@ -127,15 +129,15 @@ function Occupied({ room, cleaners, busy, run }: { room: Room; cleaners: string[
           <span className="hanger" aria-hidden="true"><span /></span>
           <div className="stack-4">
             <strong className="text-17">{note.title}</strong>
-            <span className="muted small">Note from the guest at {when(note.created_at)}. Clears when they check out.</span>
+            <span className="muted small">Guest note, {when(note.created_at)}</span>
           </div>
         </div>
       ))}
 
       <div className="divided stack-12">
         <h3 className="label">Open requests</h3>
-        {open.length === 0 && <p className="muted">Nothing asked for.</p>}
-        {open.map((task) => <RequestCard key={task.id} task={task} cleaners={cleaners} busy={busy} run={run} />)}
+        {open.length === 0 && <p className="muted">None</p>}
+        {open.map((task) => <RequestCard key={task.id} task={task} cleaners={cleaners} load={load} busy={busy} run={run} />)}
       </div>
 
       <div className="stack-10">
@@ -146,24 +148,22 @@ function Occupied({ room, cleaners, busy, run }: { room: Room; cleaners: string[
             ? run(() => api.checkOut(room.number), `Room ${room.number} checked out`, true)
             : setConfirming(true)}
         >
-          {confirming ? 'Tap again to check out' : 'Check out guest'}
+          {confirming ? 'Tap again to confirm' : 'Check out guest'}
         </button>
-        <span className="muted center small">The room moves to Dirty and a cleaning task is added.</span>
         <a className="muted center small underline" href={`/guest/${room.number}`} target="_blank" rel="noreferrer">
-          Open this room's guest page
+          Guest page
         </a>
       </div>
     </>
   )
 }
 
-function RequestCard({ task, cleaners, busy, run }: { task: Task; cleaners: string[]; busy: boolean; run: Run }) {
-  const who = task.source === 'staff' ? 'Added by staff' : 'From the guest'
+function RequestCard({ task, cleaners, load, busy, run }: People & { task: Task; busy: boolean; run: Run }) {
   return (
     <div className="card stack-12">
       <div className="stack-4">
         <strong className="text-17">{task.title}</strong>
-        <span className="muted small">{who} at {when(task.created_at)}.</span>
+        <span className="muted small">{when(task.created_at)}</span>
       </div>
       {task.guest_text && (
         <details className="small">
@@ -180,7 +180,7 @@ function RequestCard({ task, cleaners, busy, run }: { task: Task; cleaners: stri
             onChange={(e) => run(() => api.assign(task.id, e.target.value || null))}
           >
             <option value="">Not assigned</option>
-            {cleaners.map((name) => <option key={name} value={name}>{name}</option>)}
+            {cleaners.map((name) => <option key={name} value={name}>{name}, {roomCount(load[name])}</option>)}
           </select>
         </label>
         <button className="secondary" disabled={busy} onClick={() => run(() => api.complete(task.id), 'Request done')}>
@@ -196,13 +196,12 @@ function Ready({ room, busy, run }: { room: Room; busy: boolean; run: Run }) {
     <>
       <div className="divided stack-4">
         <strong className="text-17">{room.cleaned_by ? `Cleaned by ${room.cleaned_by}` : 'Clean'}</strong>
-        <span className="muted">Ready since {when(room.status_changed_at)}.</span>
+        <span className="muted">Ready since {when(room.status_changed_at)}</span>
       </div>
       <div className="stack-10">
         <button className="primary" disabled={busy} onClick={() => run(() => api.checkIn(room.number), `Room ${room.number} checked in`, true)}>
           Check in guest
         </button>
-        <span className="muted center small">The room moves to Occupied.</span>
       </div>
     </>
   )

@@ -24,7 +24,7 @@ A guest in one room wrote the message below. Turn it into a list of items for ho
   Translate to English if the guest wrote in another language. Keep numbers and times the guest gave.
 
 Never add anything the guest did not ask for.
-Set needs_review to true, with a short reason for staff, when any part of the message:
+Set needs_review to true, with a reason of at most 8 words for staff, when any part of the message:
 - is unclear or could mean more than one thing,
 - is not for housekeeping (late check-out, bills, taxis, complaints about staff),
 - sounds urgent or unsafe (a leak, a smell of gas, someone unwell).
@@ -58,16 +58,16 @@ class Interpretation(BaseModel):
 def check(result: Interpretation) -> Interpretation:
     """Make the answer safe to act on: a flagged answer always explains itself, an empty one is flagged."""
     if not result.items and not result.needs_review:
-        return Interpretation(items=[], needs_review=True, reason="No request was found in this message.")
+        return Interpretation(items=[], needs_review=True, reason="No request found.")
     if result.needs_review and not (result.reason or "").strip():
-        return result.model_copy(update={"reason": "The assistant wasn't sure about part of this message."})
+        return result.model_copy(update={"reason": "AI wasn't sure about part of this."})
     return result
 
 
 def interpret_request(text: str) -> Interpretation:
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
-        raise AIUnavailable("Automatic reading is switched off. Please read the guest's message.")
+        raise AIUnavailable("AI is switched off.")
 
     from google import genai
     from google.genai import types
@@ -87,6 +87,6 @@ def interpret_request(text: str) -> Interpretation:
         )
         return check(Interpretation.model_validate_json(response.text or ""))
     except ValidationError:
-        raise AIUnavailable("The assistant gave an answer we couldn't use. Nothing was added yet.")
+        raise AIUnavailable("AI gave an unusable answer. Nothing was added.")
     except Exception:
-        raise AIUnavailable("The assistant didn't answer. Nothing was added yet.")
+        raise AIUnavailable("AI didn't answer. Nothing was added.")

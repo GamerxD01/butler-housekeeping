@@ -31,10 +31,7 @@ export default function ReviewPage({ onBack, onChanged }: Props) {
   return (
     <div className="page narrow">
       <button className="back" onClick={onBack}><Back /> Board</button>
-      <div className="stack-6 pad-x">
-        <h1>Guest requests to check</h1>
-        <p className="muted">These couldn't be turned into tasks on their own. Read what the guest wrote and decide.</p>
-      </div>
+      <h1 className="pad-x">Guest requests to check</h1>
 
       {error && !items && (
         <div className="panel error-panel" role="alert">
@@ -46,8 +43,7 @@ export default function ReviewPage({ onBack, onChanged }: Props) {
       {!items && !error && <p className="muted pad-x" aria-busy="true">Loading…</p>}
       {items?.length === 0 && (
         <div className="panel empty">
-          <strong>Nothing to check</strong>
-          <p className="muted">Requests the assistant isn't sure about show up here.</p>
+          <span className="muted">Nothing to check</span>
         </div>
       )}
       <ul className="review-list">
@@ -87,7 +83,7 @@ function ReviewCard({ request, onDone }: { request: GuestRequest; onDone: (messa
         <p className="reason"><Alert /> {request.reason}</p>
       )}
       {request.tasks.length > 0 && (
-        <p className="muted small">Already on the board: {request.tasks.map((t) => t.title).join(', ')}.</p>
+        <p className="muted small">Added: {request.tasks.map((t) => t.title).join(', ')}</p>
       )}
 
       {adding ? (
@@ -98,7 +94,7 @@ function ReviewCard({ request, onDone }: { request: GuestRequest; onDone: (messa
             run(() => api.addTask(request.id, title), () => `Task added to room ${room}`)
           }}
         >
-          <label className="label" htmlFor={`task-${request.id}`}>What needs doing?</label>
+          <label className="label" htmlFor={`task-${request.id}`}>Task</label>
           <input
             id={`task-${request.id}`}
             className="input"
@@ -106,7 +102,7 @@ function ReviewCard({ request, onDone }: { request: GuestRequest; onDone: (messa
             maxLength={120}
             required
             autoFocus
-            placeholder="For example: Check the bathroom fan"
+            placeholder="Check the bathroom fan"
             onChange={(e) => setTitle(e.target.value)}
           />
           <div className="two-up">
@@ -131,7 +127,7 @@ function ReviewCard({ request, onDone }: { request: GuestRequest; onDone: (messa
               onClick={() => run(() => api.retry(request.id), (r) =>
                 r.status === 'processed' ? `Added to room ${room}` : 'Still needs a look')}
             >
-              Ask the assistant again
+              Try AI again
             </button>
           )}
         </div>

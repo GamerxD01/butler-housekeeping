@@ -55,3 +55,13 @@ def test_rooms_with_a_guest_arriving_today_come_first(client):
     numbers = [r["number"] for r in client.get("/api/rooms").json()]
 
     assert numbers[:2] == ["203", "204"]
+
+
+def test_a_cleaner_can_take_free_work_but_not_someone_elses(client):
+    free = cleaning_tasks(room(client, "103"))[0]          # nobody has 103
+    taken = cleaning_tasks(room(client, "204"))[0]         # Asha has 204
+
+    assert client.post(f"/api/tasks/{free['id']}/take", json={"cleaner": "Ravi"}).json()["open_tasks"][0]["assignee"] == "Ravi"
+    response = client.post(f"/api/tasks/{taken['id']}/take", json={"cleaner": "Ravi"})
+    assert response.status_code == 409
+    assert "Asha already took this" in response.json()["detail"]

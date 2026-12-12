@@ -67,6 +67,8 @@ export const api = {
   checkIn: (number: string) => call<Room>(`/api/rooms/${number}/check-in`, { method: 'POST' }),
   assign: (taskId: number, assignee: string | null) =>
     call<Room>(`/api/tasks/${taskId}`, { method: 'PATCH', body: { assignee } }),
+  take: (taskId: number, cleaner: string) =>
+    call<Room>(`/api/tasks/${taskId}/take`, { method: 'POST', body: { cleaner } }),
   complete: (taskId: number) => call<Room>(`/api/tasks/${taskId}/complete`, { method: 'POST' }),
   sendRequest: (number: string, text: string) =>
     call<GuestRequest>(`/api/rooms/${number}/requests`, { method: 'POST', body: { text } }),

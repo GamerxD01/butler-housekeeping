@@ -42,7 +42,7 @@ export const notes = (room: Room): Task[] => room.open_tasks.filter((t) => t.kin
 export function summary(room: Room): [string, string] {
   if (room.status === 'dirty') {
     const task = cleaningTask(room)
-    return [task?.assignee ? `${task.assignee} is cleaning` : 'No cleaner yet', `Checked out ${when(room.status_changed_at)}`]
+    return [task?.assignee ? `Assigned to ${task.assignee}` : 'No cleaner yet', `Checked out ${when(room.status_changed_at)}`]
   }
   if (room.status === 'occupied') {
     const count = requests(room).length
@@ -52,4 +52,18 @@ export function summary(room: Room): [string, string] {
     return [first, second]
   }
   return [room.cleaned_by ? `Cleaned by ${room.cleaned_by}` : 'Clean', `Ready since ${when(room.status_changed_at)}`]
+}
+
+/** How many rooms each cleaner has open work in, so a supervisor can spread the load. */
+export function roomsPerCleaner(rooms: Room[]): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const room of rooms) {
+    const people = new Set(room.open_tasks.map((t) => t.assignee).filter((name): name is string => !!name))
+    for (const name of people) counts[name] = (counts[name] ?? 0) + 1
+  }
+  return counts
+}
+
+export function roomCount(n = 0): string {
+  return n === 0 ? 'no rooms' : n === 1 ? '1 room' : `${n} rooms`
 }

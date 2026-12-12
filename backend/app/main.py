@@ -1,0 +1,55 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from sqlmodel import Session
+
+from app import housekeeping as hk
+from app.db import engine, init_db
+from app.routes import events, requests, rooms, tasks
+from app.seed import seed
+
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    with Session(engine) as session:
+        seed(session)
+    yield
+
+
+app = FastAPI(
+    title="Butler housekeeping API",
+    description="Rooms, cleaning tasks and guest requests for the housekeeping board.",
+    lifespan=lifespan,
+)
+app.include_router(rooms.router)
+app.include_router(tasks.router)
+app.include_router(requests.router)
+app.include_router(events.router)
+
+
+@app.get("/api/cleaners", response_model=list[str], tags=["tasks"])
+def list_cleaners():
+    return hk.CLEANERS
+
+
+@app.get("/api/health", include_in_schema=False)
+def health():
+    return {"ok": True}
+
+
+# Serve the built board from the same address, so there is one link and no CORS setup.
+if FRONTEND_DIST.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_DIST / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def frontend(path: str):
+        file = FRONTEND_DIST / path
+        if path and file.is_file() and FRONTEND_DIST in file.resolve().parents:
+            return FileResponse(file)
+        return FileResponse(FRONTEND_DIST / "index.html")

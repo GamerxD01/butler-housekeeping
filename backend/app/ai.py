@@ -1,7 +1,9 @@
 """Turns a guest's message into housekeeping tasks and notes using an LLM hosted by NVIDIA.
 
 NVIDIA's API (build.nvidia.com) speaks the OpenAI format, so the standard `openai` package is used
-with NVIDIA's address. The model is forced to answer in a fixed JSON shape (guided decoding).
+with NVIDIA's address. NVIDIA retires models often, so no model is hard-coded: the app asks which
+models the key can use, ranks them, and moves to the next one if a model is gone.
+Set NVIDIA_MODEL to pin one instead.
 
 Rules this module guarantees:
 - The LLM must answer in a fixed JSON shape; anything else counts as a failure.
@@ -12,12 +14,12 @@ Rules this module guarantees:
 import json
 import logging
 import os
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 BASE_URL = "https://integrate.api.nvidia.com/v1"
-MODEL = os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
 TIMEOUT_S = 30
 log = logging.getLogger("uvicorn.error")  # shows up in the server's log
 MAX_ITEMS = 6
@@ -71,12 +73,69 @@ def check(result: Interpretation) -> Interpretation:
     return result
 
 
+# Best first. Each pattern is a family of general chat models that follow instructions well;
+# within a family, the newest version wins. Anything not matched comes last.
+PREFERRED = [
+    r"nvidia/.*nemotron.*super",
+    r"meta/llama-4.*instruct",
+    r"meta/llama-3\.\d+-70b-instruct",
+    r"qwen/qwen3.*instruct",
+    r"mistralai/mistral-(large|medium)",
+    r"openai/gpt-oss-120b",
+    r"deepseek-ai/deepseek-v3",
+    r"instruct",
+]
+# Models that can't do this job: embeddings, rerankers, safety filters, vision, speech, parsing.
+UNSUITABLE = re.compile(r"embed|rerank|guard|safety|reward|retriev|parse|vision|-vl|vlm|clip|ocr|asr|tts|translat|coder|base$")
+_models: list[str] | None = None  # ranked list, fetched once per server start
+
+
+def _version_key(model_id: str) -> list:
+    """Natural sort key, so llama-3.3 ranks above llama-3.1 and 70b above 8b."""
+    return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", model_id)]
+
+
+def rank_models(ids: list[str]) -> list[str]:
+    usable = [m for m in ids if not UNSUITABLE.search(m.lower())]
+
+    def rank(model_id: str):
+        family = next((i for i, p in enumerate(PREFERRED) if re.search(p, model_id.lower())), len(PREFERRED))
+        return family
+
+    ranked = sorted(usable, key=_version_key, reverse=True)  # newest first within each family
+    return sorted(ranked, key=rank)  # stable: keeps that order inside a family
+
+
+def candidate_models(client) -> list[str]:
+    pinned = os.getenv("NVIDIA_MODEL")
+    if pinned:
+        return [pinned]
+    global _models
+    if _models is None:
+        _models = rank_models([m.id for m in client.models.list()])
+        log.info("NVIDIA models, best first: %s", ", ".join(_models[:5]))
+    return _models
+
+
+def _gone(model_id: str) -> None:
+    """NVIDIA retired this model: stop trying it."""
+    if _models and model_id in _models:
+        _models.remove(model_id)
+
+
+def _json_part(answer: str) -> str:
+    """Reasoning models may think aloud or wrap JSON in a code block; keep only the JSON object."""
+    answer = re.sub(r"<think>.*?</think>", "", answer, flags=re.S)
+    start, end = answer.find("{"), answer.rfind("}")
+    return answer[start:end + 1] if start != -1 and end > start else answer
+
+
 def interpret_request(text: str) -> Interpretation:
     api_key = os.getenv("NVIDIA_API_KEY")
     if not api_key:
         raise AIUnavailable("AI is switched off.")
 
-    from openai import BadRequestError, OpenAI
+    from openai import APIStatusError, BadRequestError, OpenAI
 
     schema = Interpretation.model_json_schema()
     messages = [
@@ -85,18 +144,26 @@ def interpret_request(text: str) -> Interpretation:
     ]
     try:
         client = OpenAI(base_url=BASE_URL, api_key=api_key, timeout=TIMEOUT_S, max_retries=1)
-        ask = lambda **extra: client.chat.completions.create(  # noqa: E731
-            model=MODEL, messages=messages, temperature=0, max_tokens=500, **extra)
-        try:
-            # Guided decoding: the model can only produce the schema's shape.
-            response = ask(extra_body={"nvext": {"guided_json": schema}})
-        except BadRequestError as error:
-            # Not every hosted model accepts guided decoding; the prompt and the check below still apply.
-            log.warning("NVIDIA refused guided JSON, asking without it: %s", error)
-            response = ask()
-        answer = (response.choices[0].message.content or "").strip()
-        answer = answer.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-        return check(Interpretation.model_validate_json(answer))
+        for model in list(candidate_models(client))[:3]:
+            ask = lambda **extra: client.chat.completions.create(  # noqa: E731
+                model=model, messages=messages, temperature=0, max_tokens=800, **extra)
+            try:
+                try:
+                    # Guided decoding: the model can only produce the schema's shape.
+                    response = ask(extra_body={"nvext": {"guided_json": schema}})
+                except BadRequestError as error:
+                    # Not every model accepts guided decoding; the prompt and the check below still apply.
+                    log.warning("%s refused guided JSON, asking without it: %s", model, error)
+                    response = ask()
+            except APIStatusError as error:
+                if error.status_code in (404, 410):  # model retired or not offered to this key
+                    log.warning("NVIDIA model %s is unavailable (%s), trying the next one", model, error.status_code)
+                    _gone(model)
+                    continue
+                raise
+            answer = _json_part(response.choices[0].message.content or "")
+            return check(Interpretation.model_validate_json(answer))
+        raise RuntimeError("no NVIDIA model answered")
     except ValidationError as error:
         log.warning("NVIDIA reply did not match the schema: %s", error)
         raise AIUnavailable("AI gave an unusable answer. Nothing was added.")

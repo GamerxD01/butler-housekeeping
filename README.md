@@ -39,11 +39,12 @@ npm run dev                       # http://localhost:5173, forwards /api to the 
 ```
 
 Without `NVIDIA_API_KEY` everything works, and every guest request goes to "Requests to check".
-Get a key at https://build.nvidia.com (sign in, open a model, "Get API Key"). The default model is
-`meta/llama-3.3-70b-instruct`; set `NVIDIA_MODEL` to use another one from that catalogue.
+Get a key at https://build.nvidia.com (sign in, open a model, "Get API Key"). No model is hard-coded:
+the app asks NVIDIA which models the key can use, picks the best chat model (`PREFERRED` in `ai.py`),
+and moves to the next if one is retired. Set `NVIDIA_MODEL` to pin a model instead.
 
 ```bash
-cd backend && pytest              # 21 tests
+cd backend && pytest              # 23 tests
 python -m app.seed --reset        # wipe the database and start again with the 10 demo rooms
 ```
 

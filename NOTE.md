@@ -18,8 +18,8 @@
   a cleaner gets their own jobs and a "Take" button for free ones. It isn't a log-in, and isn't meant to be
   security: the brief asks for a link anyone can use without an account. Taking a job someone else already has
   is refused, so two cleaners can't grab the same room.
-- **AI provider: NVIDIA** (`meta/llama-3.3-70b-instruct` on build.nvidia.com), through the standard `openai`
-  package. NVIDIA's guided decoding forces the reply into the expected JSON shape, and the app still validates it.
+- **AI provider: NVIDIA** (build.nvidia.com), through the standard `openai` package. NVIDIA retires models
+  often, so none is hard-coded: the app lists the models the key can use, ranks them, and skips any that is gone. NVIDIA's guided decoding forces the reply into the expected JSON shape, and the app still validates it.
 - **Phone first.** One main action per sheet, 44 px+ touch targets, check-out needs a second tap,
   loading, empty and error states on every screen.
 - **Left out on purpose:** real log-in, editing rooms and cleaners, undo, live push updates (the board refreshes

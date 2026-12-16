@@ -4,6 +4,12 @@ from app import ai
 from app.ai import Interpretation, Item
 
 
+@pytest.fixture(autouse=True)
+def fresh_model_list(monkeypatch):
+    monkeypatch.setattr(ai, "_models", None)
+    monkeypatch.delenv("NVIDIA_MODEL", raising=False)
+
+
 @pytest.fixture
 def fake_ai(monkeypatch):
     """Replace the LLM call with a canned answer (or an error) for one test."""
@@ -85,9 +91,15 @@ class FakeNvidia:
     """Stands in for the OpenAI client pointed at NVIDIA, returning a fixed reply (or raising)."""
     reply: object = ""
 
+    available = ["meta/llama-3.1-70b-instruct", "nvidia/nv-embedqa-e5-v5"]
+
     def __init__(self, **_):
         self.chat = self
         self.completions = self
+        self.models = self
+
+    def list(self):
+        return [type("Model", (), {"id": m}) for m in type(self).available]
 
     def create(self, **_):
         if isinstance(FakeNvidia.reply, Exception):
@@ -138,3 +150,37 @@ def test_if_nvidia_refuses_guided_json_it_asks_again_without_it(monkeypatch):
 
     assert [i.title for i in ai.interpret_request("soap please").items] == ["Bring soap"]
     assert calls == [True, False]
+
+
+def test_models_are_ranked_and_unsuitable_ones_skipped():
+    ranked = ai.rank_models([
+        "meta/llama-3.1-8b-instruct", "nvidia/nv-embedqa-e5-v5", "meta/llama-guard-4-12b",
+        "meta/llama-3.1-70b-instruct", "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+    ])
+
+    assert ranked == ["nvidia/llama-3.3-nemotron-super-49b-v1.5", "meta/llama-3.1-70b-instruct", "meta/llama-3.1-8b-instruct"]
+
+
+def test_a_retired_model_is_skipped_and_the_next_one_used(monkeypatch):
+    import httpx
+    from openai import APIStatusError
+
+    used = []
+
+    class Retiring(FakeNvidia):
+        available = ["nvidia/llama-3.3-nemotron-super-49b-v1", "meta/llama-3.1-70b-instruct"]
+
+        def create(self, model, **kwargs):
+            used.append(model)
+            if "nemotron" in model:
+                request = httpx.Request("POST", "https://integrate.api.nvidia.com/v1/chat/completions")
+                raise APIStatusError("gone", response=httpx.Response(410, request=request), body=None)
+            return super().create(**kwargs)
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "test")
+    monkeypatch.setattr("openai.OpenAI", Retiring)
+    FakeNvidia.reply = '<think>towels</think>{"items":[{"kind":"task","title":"Bring towels"}],"needs_review":false}'
+
+    assert [i.title for i in ai.interpret_request("towels").items] == ["Bring towels"]
+    assert used == ["nvidia/llama-3.3-nemotron-super-49b-v1", "meta/llama-3.1-70b-instruct"]
+    assert ai._models == ["meta/llama-3.1-70b-instruct"]  # the retired one is not tried again

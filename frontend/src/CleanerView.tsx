@@ -1,27 +1,30 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, ApiError, type Room, type Task } from './api'
-import { notes, today, when } from './format'
+import { api, ApiError, type QueueItem, type Room, type Task } from './api'
+import { countdown, freeTask, notes, REASONS, today, when } from './format'
 import { Check } from './icons'
 
 const REFRESH_MS = 15_000
+type Tab = 'queue' | 'attention'
 
-type Work = { room: Room; task: Task }
-
-/** What a housekeeper sees on their phone: their own work first, then work nobody has taken. */
+/** What a housekeeper sees on their phone: their queue in the order to do it, and what needs attention now. */
 export default function CleanerView({ name, onSwitch }: { name: string; onSwitch: () => void }) {
-  const [rooms, setRooms] = useState<Room[] | null>(null)
+  const [tab, setTab] = useState<Tab>('queue')
+  const [queue, setQueue] = useState<QueueItem[] | null>(null)
+  const [attention, setAttention] = useState<Room[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<number | null>(null) // id of the task being changed
   const [toast, setToast] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
-      setRooms(await api.rooms())
+      const [jobs, urgent] = await Promise.all([api.queue(name), api.attention({ cleaner: name })])
+      setQueue(jobs)
+      setAttention(urgent)
       setError(null)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
     }
-  }, [])
+  }, [name])
 
   useEffect(() => {
     load()
@@ -52,112 +55,123 @@ export default function CleanerView({ name, onSwitch }: { name: string; onSwitch
     }
   }
 
-  // Notes ("skip cleaning today") are information, not work, so they are shown on the room instead.
-  const work: Work[] = (rooms ?? []).flatMap((room) =>
-    room.open_tasks.filter((t) => t.kind !== 'note').map((task) => ({ room, task })))
-  const mine = work.filter((w) => w.task.assignee === name)
-  const free = work.filter((w) => !w.task.assignee)
+  const done = (task: Task, room: Room) =>
+    run(task.id, () => api.complete(task.id), task.kind === 'cleaning' ? `Room ${room.number} is ready` : 'Done')
 
   return (
     <div className="page narrow">
       <header className="board-header">
         <div className="stack-4">
-          <h1>{name}'s rooms</h1>
+          <h1>{name}</h1>
           <span className="muted small">{today()}</span>
         </div>
         <button className="link" onClick={onSwitch}>Switch</button>
       </header>
 
-      {error && rooms && (
-        <div className="inline-error" role="alert">{error} <button className="link" onClick={load}>Try again</button></div>
-      )}
+      <nav className="tabs" aria-label="Views">
+        <button aria-pressed={tab === 'queue'} onClick={() => setTab('queue')}>
+          My queue {queue && <span className="tab-count">{queue.length}</span>}
+        </button>
+        <button aria-pressed={tab === 'attention'} onClick={() => setTab('attention')}>
+          Needs attention {attention?.length ? <span className="badge">{attention.length}</span> : null}
+        </button>
+      </nav>
 
-      {!rooms && error ? (
+      {error && (queue ? (
+        <div className="inline-error" role="alert">{error} <button className="link" onClick={load}>Try again</button></div>
+      ) : (
         <div className="panel error-panel" role="alert">
-          <strong>Couldn't load your rooms</strong>
+          <strong>Couldn't load your work</strong>
           <p className="muted">{error}</p>
           <button className="primary" onClick={load}>Try again</button>
         </div>
-      ) : !rooms ? (
-        <ul className="room-list" aria-busy="true" aria-label="Loading rooms">
+      ))}
+
+      {!queue && !error && (
+        <ul className="room-list" aria-busy="true" aria-label="Loading">
           {[0, 1].map((i) => <li key={i} className="skeleton-row"><span /><span /></li>)}
         </ul>
-      ) : (
-        <>
-          <section className="stack-10" aria-labelledby="mine">
-            <h2 id="mine" className="section-title">To do <span className="tab-count">{mine.length}</span></h2>
-            {mine.length === 0 ? (
-              <div className="panel empty">
-                <span className="muted">Nothing assigned</span>
-              </div>
-            ) : (
-              mine.map(({ room, task }) => (
-                <article key={task.id} className="card stack-12 work">
-                  <div className="work-head">
-                    <span className="room-number">{room.number}</span>
-                    <div className="stack-4">
-                      <strong className="text-17">{task.title}</strong>
-                      <span className="muted small">{detail(room, task)}</span>
-                    </div>
-                  </div>
-                  {room.arriving_today && task.kind === 'cleaning' && (
-                    <span className="pill occupied self-start">Guest arriving today</span>
-                  )}
-                  {notes(room).map((n) => <p key={n.id} className="reason">Guest note: {n.title}</p>)}
-                  {task.guest_text && (
-                    <details className="small">
-                      <summary>What the guest wrote</summary>
-                      <p className="quote">{task.guest_text}</p>
-                    </details>
-                  )}
-                  <button
-                    className={task.kind === 'cleaning' ? 'primary green' : 'primary'}
-                    disabled={busy === task.id}
-                    onClick={() => run(task.id, () => api.complete(task.id),
-                      task.kind === 'cleaning' ? `Room ${room.number} is ready` : 'Done')}
-                  >
-                    <Check size={22} /> {task.kind === 'cleaning' ? 'Mark cleaned' : 'Mark done'}
-                  </button>
-                </article>
-              ))
-            )}
-          </section>
+      )}
 
-          <section className="stack-10" aria-labelledby="free">
-            <h2 id="free" className="section-title">Unassigned <span className="tab-count">{free.length}</span></h2>
-            {free.length === 0 ? (
-              <div className="panel empty">
-                <span className="muted">Nothing unassigned</span>
-              </div>
-            ) : (
-              <ul className="room-list">
-                {free.map(({ room, task }) => (
-                  <li key={task.id} className="free-row">
-                    <span className="room-number">{room.number}</span>
-                    <span className="room-lines">
-                      <strong>{task.title}</strong>
-                      <span className="muted">{detail(room, task)}</span>
-                    </span>
-                    <button
-                      className="secondary take"
-                      disabled={busy === task.id}
-                      onClick={() => run(task.id, () => api.take(task.id, name), `Room ${room.number} is yours`)}
-                    >
-                      Take
+      {tab === 'queue' && queue && (
+        queue.length === 0 ? (
+          <div className="panel empty"><span className="muted">Nothing assigned</span></div>
+        ) : (
+          <ol className="queue">
+            {queue.map(({ task, room }) => <Job key={task.id} task={task} room={room} busy={busy === task.id} onDone={() => done(task, room)} />)}
+          </ol>
+        )
+      )}
+
+      {tab === 'attention' && attention && (
+        attention.length === 0 ? (
+          <div className="panel empty"><span className="muted">Nothing needs attention</span></div>
+        ) : (
+          <ul className="queue">
+            {attention.map((room) => {
+              const mine = room.open_tasks.find((t) => t.kind !== 'note' && t.assignee === name)
+              const free = freeTask(room)
+              const task = mine ?? free
+              return (
+                <li key={room.number} className={room.priority !== 'normal' ? 'job priority-job' : 'job'}>
+                  <JobHead room={room} title={task?.title ?? 'Needs attention'} />
+                  <div className="row-wrap">
+                    {room.reasons.filter((r) => r !== 'priority').map((r) => <span key={r} className={`why ${r}`}>{REASONS[r] ?? r}</span>)}
+                  </div>
+                  {mine ? (
+                    <button className="primary green" disabled={busy === mine.id} onClick={() => done(mine, room)}>
+                      <Check size={22} /> {mine.kind === 'cleaning' ? 'Mark cleaned' : 'Mark done'}
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </>
+                  ) : free ? (
+                    <button className="primary" disabled={busy === free.id}
+                      onClick={() => run(free.id, () => api.take(free.id, name), `Room ${room.number} is yours`)}>
+                      Take room {room.number}
+                    </button>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+        )
       )}
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   )
 }
 
-function detail(room: Room, task: Task): string {
-  if (task.kind === 'cleaning') return `Checked out ${when(room.status_changed_at)}`
-  return `Requested ${when(task.created_at)}`
+function JobHead({ room, title }: { room: Room; title: string }) {
+  const due = room.deadline ? countdown(room.deadline) : null
+  return (
+    <div className="work-head">
+      <span className="room-number">{room.number}</span>
+      <div className="stack-4">
+        {room.priority !== 'normal' && (
+          <span className="pill urgent self-start">{room.priority === 'urgent' ? 'Urgent' : 'High priority'}{room.priority_reason ? `: ${room.priority_reason}` : ''}</span>
+        )}
+        <strong className="text-17">{title}</strong>
+        {due ? <span className={due.late ? 'due late' : 'due'}>{due.text}</span>
+          : <span className="muted small">{room.status === 'dirty' ? `Checked out ${when(room.status_changed_at)}` : `Floor ${room.floor}`}</span>}
+      </div>
+    </div>
+  )
+}
+
+/** One job in the queue, with one big button. Priority jobs are marked and sit at the top. */
+function Job({ task, room, busy, onDone }: { task: Task; room: Room; busy: boolean; onDone: () => void }) {
+  return (
+    <li className={room.priority !== 'normal' ? 'job priority-job' : 'job'}>
+      <JobHead room={room} title={task.title} />
+      {room.arriving_today && task.kind === 'cleaning' && <span className="pill occupied self-start">Guest arriving today</span>}
+      {notes(room).map((n) => <p key={n.id} className="reason-line">Guest note: {n.title}</p>)}
+      {task.guest_text && (
+        <details className="small">
+          <summary>What the guest wrote</summary>
+          <p className="quote">{task.guest_text}</p>
+        </details>
+      )}
+      <button className={task.kind === 'cleaning' ? 'primary green' : 'primary'} disabled={busy} onClick={onDone}>
+        <Check size={22} /> {task.kind === 'cleaning' ? 'Mark cleaned' : 'Mark done'}
+      </button>
+    </li>
+  )
 }

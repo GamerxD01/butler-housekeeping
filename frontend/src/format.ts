@@ -103,3 +103,40 @@ export function jobCount(n = 0): string {
 export function hotelClock(date: Date): string {
   return fmt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date)
 }
+
+/** Needs attention is shown in sections, most urgent first. A room goes in the first section it qualifies for,
+ *  so it appears once, and rooms inside a section are in room-number order. */
+const SECTIONS: [string, string][] = [
+  ['overdue', 'Overdue'],
+  ['at_risk', 'At risk, under 45 min'],
+  ['arriving_not_ready', 'Guest arriving, not ready'],
+  ['priority', 'Priority'],
+  ['request_to_check', 'Requests to check'],
+  ['open_request', 'Guest requests'],
+  ['unassigned', 'Nobody on it'],
+  ['dirty_too_long', 'Dirty over 2 hours'],
+]
+
+export type Section = { key: string; label: string; rooms: Room[] }
+
+export function groupAttention(rooms: Room[]): Section[] {
+  const byKey = new Map<string, Room[]>(SECTIONS.map(([key]) => [key, []]))
+  for (const room of rooms) {
+    const key = SECTIONS.find(([k]) => room.reasons.includes(k))?.[0]
+    if (key) byKey.get(key)!.push(room)
+  }
+  return SECTIONS
+    .map(([key, label]) => ({ key, label, rooms: byKey.get(key)!.sort((a, b) => Number(a.number) - Number(b.number)) }))
+    .filter((s) => s.rooms.length > 0)
+}
+
+/** The search box rule (see parseSearch) applied to a list already on screen: a room number, a floor,
+ *  or text matching the guest, the cleaner or the priority reason. */
+export function matchesSearch(room: Room, text: string): boolean {
+  const s = parseSearch(text)
+  if (s.room) return room.number.startsWith(s.room)
+  if (s.floor !== undefined) return s.floor > 10 ? room.number.startsWith(text.trim()) : room.floor === s.floor
+  if (!s.q) return true
+  const words = [room.guest_name, room.priority_reason, ...assignees(room), ...room.open_tasks.map((t) => t.title)]
+  return words.some((w) => w?.toLowerCase().includes(s.q!))
+}

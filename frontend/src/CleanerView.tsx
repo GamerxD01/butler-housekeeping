@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError, type QueueItem, type Room, type Task } from './api'
-import { countdown, freeTask, notes, REASONS, today, when } from './format'
+import { REASONS, countdown, freeTask, groupAttention, notes, today, when } from './format'
 import { Check } from './icons'
 
 const REFRESH_MS = 15_000
@@ -107,31 +107,38 @@ export default function CleanerView({ name, onSwitch }: { name: string; onSwitch
         attention.length === 0 ? (
           <div className="panel empty"><span className="muted">Nothing needs attention</span></div>
         ) : (
-          <ul className="queue">
-            {attention.map((room) => {
-              const mine = room.open_tasks.find((t) => t.kind !== 'note' && t.assignee === name)
-              const free = freeTask(room)
-              const task = mine ?? free
-              return (
-                <li key={room.number} className={room.priority !== 'normal' ? 'job priority-job' : 'job'}>
-                  <JobHead room={room} title={task?.title ?? 'Needs attention'} />
-                  <div className="row-wrap">
-                    {room.reasons.filter((r) => r !== 'priority').map((r) => <span key={r} className={`why ${r}`}>{REASONS[r] ?? r}</span>)}
-                  </div>
-                  {mine ? (
-                    <button className="primary green" disabled={busy === mine.id} onClick={() => done(mine, room)}>
-                      <Check size={22} /> {mine.kind === 'cleaning' ? 'Mark cleaned' : 'Mark done'}
-                    </button>
-                  ) : free ? (
-                    <button className="primary" disabled={busy === free.id}
-                      onClick={() => run(free.id, () => api.take(free.id, name), `Room ${room.number} is yours`)}>
-                      Take room {room.number}
-                    </button>
-                  ) : null}
-                </li>
-              )
-            })}
-          </ul>
+          <div className="stack-10">
+            {groupAttention(attention).map((section) => (
+              <section key={section.key} className="attention-section" aria-label={section.label}>
+                <h3 className="section-label">{section.label} <span className="muted">{section.rooms.length}</span></h3>
+                <ul className="queue">
+                  {section.rooms.map((room) => {
+                    const mine = room.open_tasks.find((t) => t.kind !== 'note' && t.assignee === name)
+                    const free = freeTask(room)
+                    const task = mine ?? free
+                    return (
+                      <li key={room.number} className={room.priority !== 'normal' ? 'job priority-job' : 'job'}>
+                        <JobHead room={room} title={task?.title ?? 'Needs attention'} />
+                        <div className="row-wrap">
+                          {room.reasons.filter((r) => r !== 'priority').map((r) => <span key={r} className={`why ${r}`}>{REASONS[r] ?? r}</span>)}
+                        </div>
+                        {mine ? (
+                          <button className="primary green" disabled={busy === mine.id} onClick={() => done(mine, room)}>
+                            <Check size={22} /> {mine.kind === 'cleaning' ? 'Mark cleaned' : 'Mark done'}
+                          </button>
+                        ) : free ? (
+                          <button className="primary" disabled={busy === free.id}
+                            onClick={() => run(free.id, () => api.take(free.id, name), `Room ${room.number} is yours`)}>
+                            Take room {room.number}
+                          </button>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
         )
       )}
       {toast && <div className="toast" role="status">{toast}</div>}

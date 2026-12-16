@@ -20,7 +20,7 @@ Live: https://butler-housekeeping.onrender.com (no sign-up; the first load can t
 ### Manager, on a laptop
 
 <table>
-<tr><td valign="top"><img src="docs/screenshots/1-manager-summary-and-floor-grid.png" alt="Summary counts and the floor grid: every room as a square, red when overdue"><br><sub>Summary counts and the floor grid: every room as a square, red when overdue</sub></td><td valign="top"><img src="docs/screenshots/2-manager-needs-attention.png" alt="Needs attention: most urgent first, with the reason and a suggested cleaner"><br><sub>Needs attention: most urgent first, with the reason and a suggested cleaner</sub></td></tr>
+<tr><td valign="top"><img src="docs/screenshots/1-manager-summary-and-floor-grid.png" alt="Summary counts and the floor grid: every room as a square, red when overdue"><br><sub>Summary counts and the floor grid: every room as a square, red when overdue</sub></td><td valign="top"><img src="docs/screenshots/2-manager-needs-attention.png" alt="Needs attention in sections (overdue, at risk, guest arriving…), rooms in number order, with a search box"><br><sub>Needs attention in sections (overdue, at risk, guest arriving…), rooms in number order, with a search box</sub></td></tr>
 <tr><td valign="top"><img src="docs/screenshots/3-search-room-103.png" alt="Search "103" opens the room and rings its square"><br><sub>Search "103" opens the room and rings its square</sub></td><td valign="top"><img src="docs/screenshots/4-search-floor-3.png" alt="Search "3xx" shows floor 3 only"><br><sub>Search "3xx" shows floor 3 only</sub></td></tr>
 <tr><td valign="top"><img src="docs/screenshots/5-mark-302-priority-ready-by-12.png" alt="Marking 302 urgent: paid early check-in, ready by 12:00"><br><sub>Marking 302 urgent: paid early check-in, ready by 12:00</sub></td><td valign="top"><img src="docs/screenshots/6-room-302-with-countdown.png" alt="302 with its countdown and suggested cleaner"><br><sub>302 with its countdown and suggested cleaner</sub></td></tr>
 <tr><td valign="top"><img src="docs/screenshots/13-manager-requests-to-check.png" alt="Requests to check: messages the AI could not read clearly, with the guest's words"><br><sub>Requests to check: messages the AI could not read clearly, with the guest's words</sub></td></tr>
@@ -30,7 +30,7 @@ Live: https://butler-housekeeping.onrender.com (no sign-up; the first load can t
 
 <table>
 <tr><td valign="top"><img src="docs/screenshots/11-phone-welcome-aboard.png" width="240" alt="Welcome aboard: tap your name"><br><sub>Welcome aboard: tap your name</sub></td><td valign="top"><img src="docs/screenshots/7-phone-cleaner-queue-priority-on-top.png" width="240" alt="A cleaner's queue, priority job on top"><br><sub>A cleaner's queue, priority job on top</sub></td><td valign="top"><img src="docs/screenshots/8-phone-cleaner-needs-attention.png" width="240" alt="Urgent rooms on the cleaner's floor"><br><sub>Urgent rooms on the cleaner's floor</sub></td></tr>
-<tr><td valign="top"><img src="docs/screenshots/12-phone-guest-page.png" width="240" alt="The guest page (/guest/101)"><br><sub>The guest page (/guest/101)</sub></td><td valign="top"><img src="docs/screenshots/9-phone-manager-board.png" width="240" alt="The manager's board on a phone"><br><sub>The manager's board on a phone</sub></td><td valign="top"><img src="docs/screenshots/10-phone-manager-needs-attention.png" width="240" alt="Needs attention on a phone"><br><sub>Needs attention on a phone</sub></td></tr>
+<tr><td valign="top"><img src="docs/screenshots/12-phone-guest-page.png" width="240" alt="The guest page (/guest/101)"><br><sub>The guest page (/guest/101)</sub></td><td valign="top"><img src="docs/screenshots/9-phone-manager-board.png" width="240" alt="The manager's board on a phone"><br><sub>The manager's board on a phone</sub></td><td valign="top"><img src="docs/screenshots/10-phone-manager-needs-attention.png" width="240" alt="Needs attention on a phone, in the same sections"><br><sub>Needs attention on a phone, in the same sections</sub></td></tr>
 </table>
 
 ## How it works
@@ -56,7 +56,7 @@ flowchart TD
     P[Manager marks a room high or urgent,<br/>with a ready-by time and a reason] --> Q[It goes to the top of that cleaner's queue,<br/>with a countdown that turns red]
     P --> C
     B[Every room on the board] --> C{Does it need action?}
-    C -->|"overdue, under 45 min left, priority, arriving but not ready,<br/>nobody assigned, dirty over 2 h,<br/>an open guest request, or a request to check"| N[Needs attention tab and badge,<br/>most urgent first, with a suggested cleaner:<br/>same floor first, then the fewest jobs]
+    C -->|"overdue, under 45 min left, priority, arriving but not ready,<br/>nobody assigned, dirty over 2 h,<br/>an open guest request, or a request to check"| N[Needs attention tab and badge, in sections:<br/>overdue, at risk, guest arriving, priority,<br/>requests, nobody on it, dirty 2h+.<br/>Room-number order inside each, with a suggested cleaner:<br/>same floor first, then the fewest jobs]
     C -->|No| OK[Stays on the board only]
     N --> S[Manager assigns, or a cleaner on that floor takes it]
 ```
@@ -114,7 +114,7 @@ when the server starts it lists the models the key can use, sends one test messa
 and uses the fastest that answers correctly, moving to the next if one is retired. Set `NVIDIA_MODEL` to pin a model instead.
 
 ```bash
-cd backend && pytest              # 56 tests
+cd backend && pytest              # 57 tests
 python -m app.seed --reset        # drop the tables and start again with the 500 demo rooms
 ```
 

@@ -33,10 +33,60 @@ Live: https://butler-housekeeping.onrender.com (no sign-up; the first load can t
 <tr><td valign="top"><img src="docs/screenshots/12-phone-guest-page.png" width="240" alt="The guest page (/guest/101)"><br><sub>The guest page (/guest/101)</sub></td><td valign="top"><img src="docs/screenshots/9-phone-manager-board.png" width="240" alt="The manager's board on a phone"><br><sub>The manager's board on a phone</sub></td><td valign="top"><img src="docs/screenshots/10-phone-manager-needs-attention.png" width="240" alt="Needs attention on a phone"><br><sub>Needs attention on a phone</sub></td></tr>
 </table>
 
-## How a room moves
+## How it works
 
+### A room's day
+
+```mermaid
+flowchart LR
+    O([Occupied]) -->|Check out| D([Dirty])
+    D -->|"A 'Clean the room' task is added"| A[Manager assigns a cleaner<br/>or a cleaner takes it]
+    A -->|Cleaner marks it cleaned| R([Ready])
+    R -->|Check in| O
+    D -.->|Guest checks in anyway| O
 ```
-occupied --check out--> dirty (+ "Clean the room" task) --task completed--> ready --check in--> occupied
+
+Check-out also closes the guest's open requests and notes. If a guest is checked in while the room is still dirty,
+the open cleaning task is closed and the room's priority is cleared, because the booking system has the final word.
+
+### What needs attention
+
+```mermaid
+flowchart TD
+    P[Manager marks a room high or urgent,<br/>with a ready-by time and a reason] --> Q[It goes to the top of that cleaner's queue,<br/>with a countdown that turns red]
+    P --> C
+    B[Every room on the board] --> C{Does it need action?}
+    C -->|"overdue, under 45 min left, priority, arriving but not ready,<br/>nobody assigned, dirty over 2 h,<br/>an open guest request, or a request to check"| N[Needs attention tab and badge,<br/>most urgent first, with a suggested cleaner:<br/>same floor first, then the fewest jobs]
+    C -->|No| OK[Stays on the board only]
+    N --> S[Manager assigns, or a cleaner on that floor takes it]
+```
+
+### A guest's message
+
+```mermaid
+flowchart TD
+    G[Guest writes on /guest/101] --> SV[(Message saved first,<br/>so nothing is lost)]
+    SV --> AI{AI reads it}
+    AI -->|Clear| T[Tasks and notes added to the room]
+    AI -->|Unclear| RV[Requests to check,<br/>with the guest's exact words]
+    AI -->|"Fails: no key, timeout, bad answer"| RV
+    RV --> ST{Staff decide}
+    ST -->|Add task| T
+    ST -->|Try AI again| AI
+    ST -->|Dismiss| X[Closed: nothing needed]
+```
+
+### Booking updates
+
+```mermaid
+flowchart LR
+    E[Event from the booking system] --> U{Room exists?}
+    U -->|No| UNK[Ignored: unknown room]
+    U -->|Yes| K{Seen this event_id before?}
+    K -->|Yes| DUP[Ignored: duplicate]
+    K -->|No| L{Older than the room's last update?}
+    L -->|Yes| OOO[Ignored: out of order]
+    L -->|No| AP[Applied: check-out or check-in]
 ```
 
 ## Run it locally

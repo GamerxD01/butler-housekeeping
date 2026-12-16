@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, type Room, type Task } from './api'
-import { cleaningTask, notes, onDay, roomCount, requests, when } from './format'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, ApiError, type Cleaner, type Priority, type Room, type Task } from './api'
+import { cleaningTask, countdown, hotelClock, jobCount, notes, onDay, REASONS, requests, when } from './format'
 import { Check, Close } from './icons'
 
 type Props = {
-  room: Room
-  cleaners: string[]
-  load: Record<string, number> // rooms each cleaner already has
+  number: string
+  editPriority?: boolean // open with the priority form showing
+  cleaners: Cleaner[]
   onClose: () => void
   onChanged: (message?: string) => void
 }
@@ -14,16 +14,22 @@ type Props = {
 const STATUS_LABEL = { occupied: 'Occupied', dirty: 'Dirty', ready: 'Ready' }
 
 /** Details and actions for one room, shown as a sheet from the bottom of the screen. */
-export default function RoomSheet({ room, cleaners, load, onClose, onChanged }: Props) {
+export default function RoomSheet({ number, editPriority, cleaners, onClose, onChanged }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [room, setRoom] = useState<Room | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const load = useCallback(() => {
+    api.room(number).then(setRoom).catch((e) => setError(e instanceof ApiError ? e.message : 'Something went wrong.'))
+  }, [number])
+
   useEffect(() => {
     dialog.current?.showModal()
-  }, [])
+    load()
+  }, [load])
 
-  /** Runs an API call, shows any error inside the sheet, and refreshes the board. */
+  /** Runs an API call, shows any error inside the sheet, and refreshes the sheet and the board. */
   async function run(action: () => Promise<unknown>, message?: string, close = false) {
     setBusy(true)
     setError(null)
@@ -31,6 +37,7 @@ export default function RoomSheet({ room, cleaners, load, onClose, onChanged }: 
       await action()
       onChanged(message)
       if (close) onClose()
+      else load()
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
     } finally {
@@ -38,6 +45,7 @@ export default function RoomSheet({ room, cleaners, load, onClose, onChanged }: 
     }
   }
 
+  const due = room?.deadline ? countdown(room.deadline) : null
   return (
     <dialog
       ref={dialog}
@@ -50,23 +58,34 @@ export default function RoomSheet({ room, cleaners, load, onClose, onChanged }: 
         <div className="grabber" aria-hidden="true" />
         <div className="sheet-head">
           <div className="stack-8">
-            <h2 id="sheet-title" className="sheet-number">{room.number}</h2>
-            <div className="row-wrap">
-              <span className={`pill ${room.status}`}>{STATUS_LABEL[room.status]}</span>
-              {room.arriving_today && room.status !== 'occupied' && <span className="pill occupied">Guest arriving today</span>}
-              {room.status === 'occupied' && (
-                <span className="muted">
-                  {[room.guest_name, room.departs_on && `leaves ${onDay(room.departs_on)}`].filter(Boolean).join(', ')}
-                </span>
-              )}
-            </div>
+            <h2 id="sheet-title" className="sheet-number">{number}</h2>
+            {room && (
+              <div className="row-wrap">
+                <span className={`pill ${room.status}`}>{STATUS_LABEL[room.status]}</span>
+                {room.priority !== 'normal' && <span className="pill urgent">{room.priority === 'urgent' ? 'Urgent' : 'High priority'}</span>}
+                {room.arriving_today && room.status !== 'occupied' && <span className="pill occupied">Guest arriving today</span>}
+                {room.status === 'occupied' && (
+                  <span className="muted">
+                    {[room.guest_name, room.departs_on && `leaves ${onDay(room.departs_on)}`].filter(Boolean).join(', ')}
+                  </span>
+                )}
+              </div>
+            )}
+            {due && <span className={due.late ? 'due late' : 'due'}>{due.text}</span>}
+            {room && room.reasons.some((r) => r !== 'priority') && (
+              <div className="row-wrap">
+                {room.reasons.filter((r) => r !== 'priority').map((r) => <span key={r} className={`why ${r}`}>{REASONS[r] ?? r}</span>)}
+              </div>
+            )}
           </div>
           <button className="icon-button" aria-label="Close" onClick={onClose}><Close /></button>
         </div>
 
-        {room.status === 'dirty' && <Dirty room={room} cleaners={cleaners} load={load} busy={busy} run={run} />}
-        {room.status === 'occupied' && <Occupied room={room} cleaners={cleaners} load={load} busy={busy} run={run} />}
-        {room.status === 'ready' && <Ready room={room} busy={busy} run={run} />}
+        {!room && !error && <p className="muted" aria-busy="true">Loading…</p>}
+        {room?.status === 'dirty' && <Dirty room={room} cleaners={cleaners} busy={busy} run={run} />}
+        {room?.status === 'occupied' && <Occupied room={room} cleaners={cleaners} busy={busy} run={run} />}
+        {room?.status === 'ready' && <Ready room={room} busy={busy} run={run} />}
+        {room && room.status !== 'ready' && <PrioritySection room={room} startOpen={!!editPriority} busy={busy} run={run} />}
 
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>
@@ -76,9 +95,11 @@ export default function RoomSheet({ room, cleaners, load, onClose, onChanged }: 
 
 type Run = (action: () => Promise<unknown>, message?: string, close?: boolean) => Promise<void>
 
-type People = { cleaners: string[]; load: Record<string, number> }
+function cleanerLabel(c: Cleaner) {
+  return `${c.floor ? `Floor ${c.floor}` : 'Any floor'}, ${jobCount(c.open_jobs)}`
+}
 
-function Dirty({ room, cleaners, load, busy, run }: People & { room: Room; busy: boolean; run: Run }) {
+function Dirty({ room, cleaners, busy, run }: { room: Room; cleaners: Cleaner[]; busy: boolean; run: Run }) {
   const task = cleaningTask(room)
   if (!task) return <p className="muted">No cleaning task</p>
   return (
@@ -90,29 +111,27 @@ function Dirty({ room, cleaners, load, busy, run }: People & { room: Room; busy:
       <fieldset className="stack-10" disabled={busy}>
         <legend className="label">Assign a cleaner</legend>
         <div className="choice-grid">
-          {cleaners.map((name) => (
+          {cleaners.map((c) => (
             <button
-              key={name}
-              className="choice"
-              aria-pressed={task.assignee === name}
-              onClick={() => run(() => api.assign(task.id, task.assignee === name ? null : name))}
+              key={c.name}
+              className={c.name === room.suggested_cleaner ? 'choice suggested' : 'choice'}
+              aria-pressed={task.assignee === c.name}
+              onClick={() => run(() => api.assign(task.id, task.assignee === c.name ? null : c.name))}
             >
-              <span className="choice-name">{task.assignee === name && <Check />}{name}</span>
-              <span className="choice-load">{roomCount(load[name])}</span>
+              <span className="choice-name">{task.assignee === c.name && <Check />}{c.name}</span>
+              <span className="choice-load">{c.name === room.suggested_cleaner ? `Suggested, ${jobCount(c.open_jobs)}` : cleanerLabel(c)}</span>
             </button>
           ))}
         </div>
       </fieldset>
-      <div className="stack-10">
-        <button className="primary green" disabled={busy} onClick={() => run(() => api.complete(task.id), `Room ${room.number} is ready`, true)}>
-          <Check size={22} /> Mark cleaned
-        </button>
-      </div>
+      <button className="primary green" disabled={busy} onClick={() => run(() => api.complete(task.id), `Room ${room.number} is ready`, true)}>
+        <Check size={22} /> Mark cleaned
+      </button>
     </>
   )
 }
 
-function Occupied({ room, cleaners, load, busy, run }: People & { room: Room; busy: boolean; run: Run }) {
+function Occupied({ room, cleaners, busy, run }: { room: Room; cleaners: Cleaner[]; busy: boolean; run: Run }) {
   const [confirming, setConfirming] = useState(false)
 
   useEffect(() => {
@@ -137,7 +156,7 @@ function Occupied({ room, cleaners, load, busy, run }: People & { room: Room; bu
       <div className="divided stack-12">
         <h3 className="label">Open requests</h3>
         {open.length === 0 && <p className="muted">None</p>}
-        {open.map((task) => <RequestCard key={task.id} task={task} cleaners={cleaners} load={load} busy={busy} run={run} />)}
+        {open.map((task) => <RequestCard key={task.id} task={task} cleaners={cleaners} busy={busy} run={run} />)}
       </div>
 
       <div className="stack-10">
@@ -158,7 +177,7 @@ function Occupied({ room, cleaners, load, busy, run }: People & { room: Room; bu
   )
 }
 
-function RequestCard({ task, cleaners, load, busy, run }: People & { task: Task; busy: boolean; run: Run }) {
+function RequestCard({ task, cleaners, busy, run }: { task: Task; cleaners: Cleaner[]; busy: boolean; run: Run }) {
   return (
     <div className="card stack-12">
       <div className="stack-4">
@@ -174,13 +193,9 @@ function RequestCard({ task, cleaners, load, busy, run }: People & { task: Task;
       <div className="two-up">
         <label className="select-wrap">
           <span className="visually-hidden">Who is doing this?</span>
-          <select
-            value={task.assignee ?? ''}
-            disabled={busy}
-            onChange={(e) => run(() => api.assign(task.id, e.target.value || null))}
-          >
+          <select value={task.assignee ?? ''} disabled={busy} onChange={(e) => run(() => api.assign(task.id, e.target.value || null))}>
             <option value="">Not assigned</option>
-            {cleaners.map((name) => <option key={name} value={name}>{name}, {roomCount(load[name])}</option>)}
+            {cleaners.map((c) => <option key={c.name} value={c.name}>{c.name}, {cleanerLabel(c)}</option>)}
           </select>
         </label>
         <button className="secondary" disabled={busy} onClick={() => run(() => api.complete(task.id), 'Request done')}>
@@ -198,11 +213,78 @@ function Ready({ room, busy, run }: { room: Room; busy: boolean; run: Run }) {
         <strong className="text-17">{room.cleaned_by ? `Cleaned by ${room.cleaned_by}` : 'Clean'}</strong>
         <span className="muted">Ready since {when(room.status_changed_at)}</span>
       </div>
-      <div className="stack-10">
-        <button className="primary" disabled={busy} onClick={() => run(() => api.checkIn(room.number), `Room ${room.number} checked in`, true)}>
-          Check in guest
-        </button>
-      </div>
+      <button className="primary" disabled={busy} onClick={() => run(() => api.checkIn(room.number), `Room ${room.number} checked in`, true)}>
+        Check in guest
+      </button>
     </>
   )
+}
+
+const PRESETS = ['Paid early check-in', 'VIP guest', 'Guest complaint']
+
+/** Mark a room high or urgent, with a ready-by time today and a reason. Its job then tops the cleaner's queue. */
+function PrioritySection({ room, startOpen, busy, run }: { room: Room; startOpen: boolean; busy: boolean; run: Run }) {
+  const [editing, setEditing] = useState(startOpen)
+  const [level, setLevel] = useState<Priority>(room.priority === 'normal' ? 'urgent' : room.priority)
+  const [readyBy, setReadyBy] = useState(room.ready_by ? hotelClock(new Date(room.ready_by)) : defaultReadyBy())
+  const [reason, setReason] = useState(room.priority_reason ?? '')
+
+  if (!editing) {
+    return (
+      <div className="divided priority-box">
+        {room.priority === 'normal' ? (
+          <button className="secondary" disabled={busy} onClick={() => setEditing(true)}>Mark as priority</button>
+        ) : (
+          <div className="two-up">
+            <button className="secondary" disabled={busy} onClick={() => setEditing(true)}>Change priority</button>
+            <button className="secondary" disabled={busy}
+              onClick={() => run(() => api.clearPriority(room.number), `Room ${room.number} is back to normal`)}>
+              Clear priority
+            </button>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <form
+      className="divided stack-12"
+      onSubmit={(e) => {
+        e.preventDefault()
+        run(() => api.setPriority(room.number, level, readyBy, reason), `Room ${room.number} marked ${level}`)
+          .then(() => setEditing(false))
+      }}
+    >
+      <h3 className="label">Priority</h3>
+      <div className="segmented" role="group" aria-label="Level">
+        <button type="button" aria-pressed={level === 'high'} onClick={() => setLevel('high')}>High</button>
+        <button type="button" aria-pressed={level === 'urgent'} onClick={() => setLevel('urgent')}>Urgent</button>
+      </div>
+      <label className="stack-6">
+        <span className="label">Ready by (today, hotel time)</span>
+        <input className="input" type="time" value={readyBy} onChange={(e) => setReadyBy(e.target.value)} />
+      </label>
+      <label className="stack-6">
+        <span className="label">Reason</span>
+        <input className="input" maxLength={80} value={reason} placeholder="Paid early check-in" onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <div className="row-wrap">
+        {PRESETS.map((p) => (
+          <button key={p} type="button" className="toggle" aria-pressed={reason === p} onClick={() => setReason(p)}>{p}</button>
+        ))}
+      </div>
+      <div className="two-up">
+        <button className="primary" disabled={busy}>Save priority</button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
+/** 12:00 if that is still at least 30 minutes away at the hotel, otherwise two hours from now. */
+function defaultReadyBy(): string {
+  const now = Date.now()
+  const noon = hotelClock(new Date(now + 30 * 60e3)) < '12:00'
+  return noon ? '12:00' : hotelClock(new Date(Math.ceil((now + 2 * 3600e3) / 900e3) * 900e3))
 }

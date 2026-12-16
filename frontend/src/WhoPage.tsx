@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { api, ApiError } from './api'
+import { api, ApiError, type Cleaner } from './api'
 
 export const MANAGER = 'Manager'
 
 /** First screen on a new phone: pick whose view to show. The choice is remembered. */
 export default function WhoPage({ onChoose }: { onChoose: (user: string) => void }) {
-  const [cleaners, setCleaners] = useState<string[] | null>(null)
+  const [cleaners, setCleaners] = useState<Cleaner[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const load = () => {
@@ -30,9 +30,10 @@ export default function WhoPage({ onChoose }: { onChoose: (user: string) => void
       )}
       {!cleaners && !error && <p className="muted pad-x" aria-busy="true">Loading…</p>}
       <div className="choice-grid">
-        {cleaners?.map((name) => (
-          <button key={name} className="choice" onClick={() => onChoose(name)}>
-            <span className="choice-name">{name}</span>
+        {cleaners?.map((c) => (
+          <button key={c.name} className="choice" onClick={() => onChoose(c.name)}>
+            <span className="choice-name">{c.name}</span>
+            <span className="choice-load">{c.floor ? `Floor ${c.floor}` : 'Any floor'}</span>
           </button>
         ))}
       </div>

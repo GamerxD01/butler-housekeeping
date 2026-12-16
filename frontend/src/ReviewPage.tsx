@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError, type GuestRequest } from './api'
 import { when } from './format'
-import { Alert, Back } from './icons'
+import { Alert } from './icons'
 
-type Props = { onBack: () => void; onChanged: (message?: string) => void }
+type Props = { onChanged: (message?: string) => void }
 
-/** Guest requests the assistant could not handle on its own. A person decides what happens. */
-export default function ReviewPage({ onBack, onChanged }: Props) {
+/** Guest requests the assistant could not handle on its own. A person decides what happens. Shown as a tab. */
+export default function ReviewPage({ onChanged }: Props) {
   const [items, setItems] = useState<GuestRequest[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -29,9 +29,7 @@ export default function ReviewPage({ onBack, onChanged }: Props) {
   }
 
   return (
-    <div className="page narrow">
-      <button className="back" onClick={onBack}><Back /> Board</button>
-      <h1 className="pad-x">Guest requests to check</h1>
+    <section className="stack-12 review-tab" aria-label="Guest requests to check">
 
       {error && !items && (
         <div className="panel error-panel" role="alert">
@@ -49,7 +47,7 @@ export default function ReviewPage({ onBack, onChanged }: Props) {
       <ul className="review-list">
         {items?.map((request) => <ReviewCard key={request.id} request={request} onDone={done} />)}
       </ul>
-    </div>
+    </section>
   )
 }
 

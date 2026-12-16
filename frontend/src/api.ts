@@ -1,5 +1,6 @@
 // Types mirror backend/app/schemas.py.
 export type RoomStatus = 'occupied' | 'dirty' | 'ready'
+export type Priority = 'normal' | 'high' | 'urgent'
 
 export type Task = {
   id: number
@@ -22,8 +23,27 @@ export type Room = {
   arriving_today: boolean
   cleaned_by: string | null
   status_changed_at: string
+  priority: Priority
+  ready_by: string | null
+  priority_reason: string | null
   open_tasks: Task[]
+  deadline: string | null // when it must be ready
+  reasons: string[] // why it needs attention; empty = it doesn't
+  suggested_cleaner: string | null
 }
+
+export type RoomPage = { rooms: Room[]; total: number }
+
+export type Tile = { number: string; status: RoomStatus; priority: boolean; overdue: boolean; attention: boolean }
+export type Summary = {
+  dirty: number; ready: number; occupied: number; unassigned: number
+  priority: number; overdue: number; attention: number; to_check: number
+}
+export type Overview = { summary: Summary; floors: { floor: number; rooms: Tile[] }[] }
+
+export type Cleaner = { name: string; floor: number | null; open_jobs: number }
+export type QueueItem = { task: Task; room: Room }
+export type Config = { hotel_tz: string; check_in: string }
 
 export type GuestRequest = {
   id: number
@@ -33,6 +53,19 @@ export type GuestRequest = {
   reason: string | null
   created_at: string
   tasks: Task[]
+}
+
+export type RoomFilters = {
+  q?: string
+  status?: RoomStatus
+  floor?: number
+  cleaner?: string
+  priority?: boolean
+  arriving?: boolean
+  unassigned?: boolean
+  attention?: boolean
+  limit?: number
+  offset?: number
 }
 
 /** Error with a message that is safe to show to staff. */
@@ -56,15 +89,29 @@ async function call<T>(path: string, options: { method?: string; body?: unknown 
     const message = typeof detail === 'string' ? detail : detail?.[0]?.msg?.replace(/^Value error, /, '')
     throw new ApiError(message ?? `Something went wrong (error ${response.status}). Try again.`)
   }
-  return response.json() as Promise<T>
+  return (response.status === 204 ? undefined : response.json()) as Promise<T>
+}
+
+/** Turns {floor: 3, priority: true, q: ''} into "?floor=3&priority=true", skipping empty values. */
+function query(params: Record<string, string | number | boolean | undefined>): string {
+  const pairs = Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== false)
+  return pairs.length ? '?' + new URLSearchParams(pairs.map(([k, v]) => [k, String(v)])).toString() : ''
 }
 
 export const api = {
-  rooms: () => call<Room[]>('/api/rooms'),
+  config: () => call<Config>('/api/config'),
+  overview: () => call<Overview>('/api/overview'),
+  rooms: (filters: RoomFilters = {}) => call<RoomPage>(`/api/rooms${query(filters)}`),
   room: (number: string) => call<Room>(`/api/rooms/${number}`),
-  cleaners: () => call<string[]>('/api/cleaners'),
+  attention: (filters: { cleaner?: string; floor?: number; reason?: string } = {}) =>
+    call<Room[]>(`/api/attention${query(filters)}`),
+  cleaners: () => call<Cleaner[]>('/api/cleaners'),
+  queue: (name: string) => call<QueueItem[]>(`/api/cleaners/${encodeURIComponent(name)}/queue`),
   checkOut: (number: string) => call<Room>(`/api/rooms/${number}/check-out`, { method: 'POST' }),
   checkIn: (number: string) => call<Room>(`/api/rooms/${number}/check-in`, { method: 'POST' }),
+  setPriority: (number: string, level: Priority, readyBy: string | null, reason: string) =>
+    call<Room>(`/api/rooms/${number}/priority`, { method: 'POST', body: { level, ready_by: readyBy || null, reason } }),
+  clearPriority: (number: string) => call<Room>(`/api/rooms/${number}/priority`, { method: 'DELETE' }),
   assign: (taskId: number, assignee: string | null) =>
     call<Room>(`/api/tasks/${taskId}`, { method: 'PATCH', body: { assignee } }),
   take: (taskId: number, cleaner: string) =>
@@ -77,4 +124,5 @@ export const api = {
   addTask: (id: number, title: string) =>
     call<GuestRequest>(`/api/requests/${id}/add-task`, { method: 'POST', body: { title } }),
   dismiss: (id: number) => call<GuestRequest>(`/api/requests/${id}/dismiss`, { method: 'POST' }),
+  resetDemo: () => call<void>('/api/demo/reset', { method: 'POST' }),
 }

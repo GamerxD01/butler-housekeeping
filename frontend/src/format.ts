@@ -1,21 +1,22 @@
 import type { Room, Task } from './api'
 
-const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
-const day = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
-
-function isSameDay(a: Date, b: Date) {
-  return a.toDateString() === b.toDateString()
+// Times are shown in the hotel's time zone (from /api/config), so "ready by 12:00" means the same thing to everyone.
+let zone: string | undefined
+export function setHotelZone(name: string) {
+  zone = name
 }
+
+const fmt = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, { ...options, timeZone: zone })
+const dayKey = (date: Date) => fmt({ year: 'numeric', month: 'numeric', day: 'numeric' }).format(date)
 
 /** "10:40", "yesterday 18:20" or "Thu 10 Dec" */
 export function when(iso: string): string {
   const date = new Date(iso)
-  const today = new Date()
-  const yesterday = new Date(today)
-  yesterday.setDate(today.getDate() - 1)
-  if (isSameDay(date, today)) return time.format(date)
-  if (isSameDay(date, yesterday)) return `yesterday ${time.format(date)}`
-  return day.format(date)
+  const yesterday = new Date(Date.now() - 864e5)
+  const clock = fmt({ hour: 'numeric', minute: '2-digit' }).format(date)
+  if (dayKey(date) === dayKey(new Date())) return clock
+  if (dayKey(date) === dayKey(yesterday)) return `yesterday ${clock}`
+  return fmt({ weekday: 'short', day: 'numeric', month: 'short' }).format(date)
 }
 
 /** A date-only string such as "2026-12-13" → "today", "tomorrow" or "Sun 13 Dec" */
@@ -23,22 +24,53 @@ export function onDay(isoDate: string): string {
   const [y, m, d] = isoDate.split('-').map(Number)
   const date = new Date(y, m - 1, d)
   const today = new Date()
-  const tomorrow = new Date(today)
-  tomorrow.setDate(today.getDate() + 1)
-  if (isSameDay(date, today)) return 'today'
-  if (isSameDay(date, tomorrow)) return 'tomorrow'
-  return day.format(date)
+  const tomorrow = new Date(today.getTime() + 864e5)
+  if (date.toDateString() === today.toDateString()) return 'today'
+  if (date.toDateString() === tomorrow.toDateString()) return 'tomorrow'
+  return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).format(date)
 }
 
 export function today(): string {
-  return day.format(new Date())
+  return fmt({ weekday: 'short', day: 'numeric', month: 'short' }).format(new Date())
+}
+
+const AT_RISK_MS = 45 * 60e3 // same as AT_RISK in housekeeping.py
+
+/** "Ready by 12:00, 1h 40m left" / "Ready by 12:00, 25m overdue", and whether to show it in red. */
+export function countdown(deadline: string): { text: string; late: boolean } {
+  const due = new Date(deadline)
+  const left = due.getTime() - Date.now()
+  const span = (ms: number) => {
+    const minutes = Math.max(1, Math.round(Math.abs(ms) / 60e3))
+    return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`
+  }
+  const by = `Ready by ${fmt({ hour: 'numeric', minute: '2-digit' }).format(due)}`
+  return left < 0 ? { text: `${by}, ${span(left)} overdue`, late: true } : { text: `${by}, ${span(left)} left`, late: left <= AT_RISK_MS }
+}
+
+/** Short labels for the reasons from needs_attention() in housekeeping.py. */
+export const REASONS: Record<string, string> = {
+  overdue: 'Overdue',
+  at_risk: 'At risk',
+  priority: 'Priority',
+  arriving_not_ready: 'Guest arriving',
+  unassigned: 'Nobody on it',
+  dirty_too_long: 'Dirty 2h+',
+  open_request: 'Guest request',
+  request_to_check: 'Request to check',
 }
 
 export const cleaningTask = (room: Room): Task | undefined => room.open_tasks.find((t) => t.kind === 'cleaning')
 export const requests = (room: Room): Task[] => room.open_tasks.filter((t) => t.kind === 'request')
 export const notes = (room: Room): Task[] => room.open_tasks.filter((t) => t.kind === 'note')
+/** The first open task nobody is on (cleaning first), for one-tap assign or take. */
+export const freeTask = (room: Room): Task | undefined =>
+  room.open_tasks.find((t) => t.kind === 'cleaning' && !t.assignee) ?? room.open_tasks.find((t) => t.kind === 'request' && !t.assignee)
+/** Who is working in the room, from its open tasks. */
+export const assignees = (room: Room): string[] =>
+  [...new Set(room.open_tasks.filter((t) => t.kind !== 'note' && t.assignee).map((t) => t.assignee as string))]
 
-/** The two short lines shown for a room on the board. */
+/** The two short lines shown for a room in a list. */
 export function summary(room: Room): [string, string] {
   if (room.status === 'dirty') {
     const task = cleaningTask(room)
@@ -54,16 +86,20 @@ export function summary(room: Room): [string, string] {
   return [room.cleaned_by ? `Cleaned by ${room.cleaned_by}` : 'Clean', `Ready since ${when(room.status_changed_at)}`]
 }
 
-/** How many rooms each cleaner has open work in, so a supervisor can spread the load. */
-export function roomsPerCleaner(rooms: Room[]): Record<string, number> {
-  const counts: Record<string, number> = {}
-  for (const room of rooms) {
-    const people = new Set(room.open_tasks.map((t) => t.assignee).filter((name): name is string => !!name))
-    for (const name of people) counts[name] = (counts[name] ?? 0) + 1
-  }
-  return counts
+/** "103" = that room, "3" or "3xx" = floor 3, anything else = a guest's name. Same rule as parse_search() on the server. */
+export function parseSearch(text: string): { room?: string; floor?: number; q?: string } {
+  const value = text.trim().toLowerCase()
+  if (/^\d{3,4}$/.test(value)) return { room: value }
+  const floor = value.match(/^(\d{1,2})(xx)?$/)
+  if (floor) return { floor: Number(floor[1]) }
+  return value ? { q: value } : {}
 }
 
-export function roomCount(n = 0): string {
-  return n === 0 ? 'no rooms' : n === 1 ? '1 room' : `${n} rooms`
+export function jobCount(n = 0): string {
+  return n === 0 ? 'no jobs' : n === 1 ? '1 job' : `${n} jobs`
+}
+
+/** "14:05" in the hotel's time zone, 24-hour, for <input type="time">. */
+export function hotelClock(date: Date): string {
+  return fmt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date)
 }

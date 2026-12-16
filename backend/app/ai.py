@@ -10,6 +10,7 @@ Rules this module guarantees:
 """
 
 import json
+import logging
 import os
 from typing import Literal
 
@@ -17,7 +18,8 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 BASE_URL = "https://integrate.api.nvidia.com/v1"
 MODEL = os.getenv("NVIDIA_MODEL", "meta/llama-3.3-70b-instruct")
-TIMEOUT_S = 15
+TIMEOUT_S = 30
+log = logging.getLogger("uvicorn.error")  # shows up in the server's log
 MAX_ITEMS = 6
 
 INSTRUCTIONS = """You help the housekeeping team of a hotel.
@@ -74,25 +76,30 @@ def interpret_request(text: str) -> Interpretation:
     if not api_key:
         raise AIUnavailable("AI is switched off.")
 
-    from openai import OpenAI
+    from openai import BadRequestError, OpenAI
 
     schema = Interpretation.model_json_schema()
+    messages = [
+        {"role": "system", "content": f"{INSTRUCTIONS}\n\nAnswer with JSON only, matching this schema:\n{json.dumps(schema)}"},
+        {"role": "user", "content": f"Guest message:\n<<<\n{text}\n>>>"},
+    ]
     try:
         client = OpenAI(base_url=BASE_URL, api_key=api_key, timeout=TIMEOUT_S, max_retries=1)
-        response = client.chat.completions.create(
-            model=MODEL,
-            temperature=0,
-            max_tokens=500,
-            messages=[
-                {"role": "system", "content": f"{INSTRUCTIONS}\n\nAnswer with JSON only, matching this schema:\n{json.dumps(schema)}"},
-                {"role": "user", "content": f"Guest message:\n<<<\n{text}\n>>>"},
-            ],
-            extra_body={"nvext": {"guided_json": schema}},  # NVIDIA: the model can only produce this shape
-        )
+        ask = lambda **extra: client.chat.completions.create(  # noqa: E731
+            model=MODEL, messages=messages, temperature=0, max_tokens=500, **extra)
+        try:
+            # Guided decoding: the model can only produce the schema's shape.
+            response = ask(extra_body={"nvext": {"guided_json": schema}})
+        except BadRequestError as error:
+            # Not every hosted model accepts guided decoding; the prompt and the check below still apply.
+            log.warning("NVIDIA refused guided JSON, asking without it: %s", error)
+            response = ask()
         answer = (response.choices[0].message.content or "").strip()
         answer = answer.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         return check(Interpretation.model_validate_json(answer))
-    except ValidationError:
+    except ValidationError as error:
+        log.warning("NVIDIA reply did not match the schema: %s", error)
         raise AIUnavailable("AI gave an unusable answer. Nothing was added.")
-    except Exception:
+    except Exception as error:
+        log.error("NVIDIA call failed: %s: %s", type(error).__name__, error)
         raise AIUnavailable("AI didn't answer. Nothing was added.")

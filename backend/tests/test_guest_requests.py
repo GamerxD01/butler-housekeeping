@@ -116,3 +116,25 @@ def test_a_bad_or_missing_nvidia_answer_becomes_a_readable_reason(monkeypatch, r
 
     with pytest.raises(ai.AIUnavailable, match="Nothing was added"):
         ai.interpret_request("towels please")
+
+
+def test_if_nvidia_refuses_guided_json_it_asks_again_without_it(monkeypatch):
+    import httpx
+    from openai import BadRequestError
+
+    calls = []
+
+    class Picky(FakeNvidia):
+        def create(self, **kwargs):
+            calls.append("extra_body" in kwargs)
+            if "extra_body" in kwargs:
+                request = httpx.Request("POST", "https://integrate.api.nvidia.com/v1/chat/completions")
+                raise BadRequestError("guided_json not supported", response=httpx.Response(400, request=request), body=None)
+            return super().create(**kwargs)
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "test")
+    monkeypatch.setattr("openai.OpenAI", Picky)
+    FakeNvidia.reply = '{"items":[{"kind":"task","title":"Bring soap"}],"needs_review":false}'
+
+    assert [i.title for i in ai.interpret_request("soap please").items] == ["Bring soap"]
+    assert calls == [True, False]

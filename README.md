@@ -43,7 +43,7 @@ Get a key at https://build.nvidia.com (sign in, open a model, "Get API Key"). Th
 `meta/llama-3.3-70b-instruct`; set `NVIDIA_MODEL` to use another one from that catalogue.
 
 ```bash
-cd backend && pytest              # 20 tests
+cd backend && pytest              # 21 tests
 python -m app.seed --reset        # wipe the database and start again with the 10 demo rooms
 ```
 

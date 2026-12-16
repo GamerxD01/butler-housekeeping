@@ -175,7 +175,14 @@ export default function Manager({ onSwitch }: { onSwitch: () => void }) {
           onChanged={changed}
         />
       )}
-      {tab === 'review' && <ReviewPage onChanged={changed} />}
+      {tab === 'review' && (
+        <div className="stack-16">
+          <ReviewPage onChanged={changed} />
+          <h2 className="section-label">Rooms that asked for something</h2>
+          <AttentionList reason="open_request" setReason={() => {}} cleaners={cleaners} version={version}
+            onOpen={(number, priority) => setSheet({ number, priority })} onChanged={changed} />
+        </div>
+      )}
 
       {sheet && (
         <RoomSheet

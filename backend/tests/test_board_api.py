@@ -91,6 +91,18 @@ def test_attention_can_be_filtered_by_reason_and_floor(client):
 
 # ---------- priority and queues ----------
 
+def test_a_guest_request_nobody_has_gets_a_suggested_cleaner(client):
+    """Staff add "Bring shampoo" for 908: it shows in Needs attention with someone suggested to take it."""
+    request = client.post("/api/rooms/908/requests", json={"text": "I need shampoo"}).json()
+    client.post(f"/api/requests/{request['id']}/add-task", json={"title": "Bring shampoo"})
+
+    room = next(r for r in client.get("/api/attention").json() if r["number"] == "908")
+
+    assert "open_request" in room["reasons"]
+    assert [t["title"] for t in room["open_tasks"] if t["kind"] == "request"] == ["Bring shampoo"]
+    assert room["suggested_cleaner"] == "Divya"  # floor 9 is her home floor
+
+
 def test_the_manager_marks_a_room_priority_and_it_tops_the_cleaners_queue(client):
     queue = client.get("/api/cleaners/Ravi/queue").json()
     last = queue[-1]["room"]["number"]

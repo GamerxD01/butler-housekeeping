@@ -22,12 +22,13 @@ def rooms_out(session: Session, rooms: list[Room]) -> list[RoomOut]:
     request_ids = {t.request_id for room_tasks in tasks.values() for t in room_tasks if t.request_id}
     requests = {r.id: r for r in session.exec(select(GuestRequest).where(GuestRequest.id.in_(request_ids)))}
     to_check = hk.rooms_to_check(session)
-    needs_someone = any(t.kind == TaskKind.cleaning and t.assignee is None for ts in tasks.values() for t in ts)
-    load = hk.workload(session) if needs_someone else {}
+    # Cleaning and guest requests both need a person; notes don't.
+    is_free = lambda t: t.kind != TaskKind.note and t.assignee is None  # noqa: E731
+    load = hk.workload(session) if any(is_free(t) for ts in tasks.values() for t in ts) else {}
     out = []
     for room in rooms:
         room_tasks = tasks[room.number]
-        free = any(t.kind == TaskKind.cleaning and t.assignee is None for t in room_tasks)
+        free = any(is_free(t) for t in room_tasks)
         out.append(RoomOut(
             **room.model_dump(),
             open_tasks=[task_out(t, requests) for t in room_tasks],

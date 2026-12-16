@@ -1,11 +1,11 @@
 """What the API accepts and returns. Kept separate from the tables so the API can stay stable."""
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.models import RequestStatus, RoomStatus, TaskKind, TaskSource, TaskStatus
+from app.models import Priority, RequestStatus, RoomStatus, TaskKind, TaskSource, TaskStatus
 
 
 class TaskOut(BaseModel):
@@ -29,7 +29,59 @@ class RoomOut(BaseModel):
     arriving_today: bool
     cleaned_by: str | None
     status_changed_at: datetime
+    priority: Priority
+    ready_by: datetime | None
+    priority_reason: str | None
     open_tasks: list[TaskOut]
+    deadline: datetime | None = None      # when it must be ready (ready-by, or today's check-in time)
+    reasons: list[str] = []               # why it needs attention; empty = it doesn't
+    suggested_cleaner: str | None = None  # only when a cleaning task has nobody on it
+
+
+class RoomPage(BaseModel):
+    rooms: list[RoomOut]
+    total: int  # matching rooms in all pages
+
+
+class Tile(BaseModel):
+    """One square in the floor grid: just enough to colour it."""
+    number: str
+    status: RoomStatus
+    priority: bool
+    overdue: bool
+    attention: bool
+
+
+class FloorRow(BaseModel):
+    floor: int
+    rooms: list[Tile]
+
+
+class Overview(BaseModel):
+    summary: dict[str, int]
+    floors: list[FloorRow]
+
+
+class CleanerOut(BaseModel):
+    name: str
+    floor: int | None  # home floor; null = covers any floor
+    open_jobs: int
+
+
+class QueueItem(BaseModel):
+    task: TaskOut
+    room: RoomOut
+
+
+class SetPriority(BaseModel):
+    level: Priority
+    ready_by: time | None = Field(default=None, description="Hotel local time today, e.g. 12:00")
+    reason: str | None = Field(default=None, max_length=80)
+
+
+class Config(BaseModel):
+    hotel_tz: str
+    check_in: str
 
 
 class GuestRequestOut(BaseModel):

@@ -51,10 +51,11 @@ def test_only_listed_cleaners_can_be_assigned(client):
     assert "not on the cleaner list" in response.json()["detail"]
 
 
-def test_rooms_with_a_guest_arriving_today_come_first(client):
-    numbers = [r["number"] for r in client.get("/api/rooms").json()]
+def test_priority_rooms_come_first_then_guests_arriving_today(client):
+    rooms = client.get("/api/rooms", params={"limit": 100}).json()["rooms"]
+    order = [(r["priority"] == "normal", not r["arriving_today"]) for r in rooms]
 
-    assert numbers[:2] == ["203", "204"]
+    assert order == sorted(order)
 
 
 def test_a_cleaner_can_take_free_work_but_not_someone_elses(client):

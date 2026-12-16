@@ -3,14 +3,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session
 
 from app import ai
-from app import housekeeping as hk
 from app.db import engine, init_db
-from app.routes import events, requests, rooms, tasks
+from app.routes import board, events, requests, rooms, tasks
 from app.seed import seed
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -30,15 +30,12 @@ app = FastAPI(
     description="Rooms, cleaning tasks and guest requests for the housekeeping board.",
     lifespan=lifespan,
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000)  # the 500-room overview shrinks from ~43 KB to a few KB
 app.include_router(rooms.router)
 app.include_router(tasks.router)
 app.include_router(requests.router)
 app.include_router(events.router)
-
-
-@app.get("/api/cleaners", response_model=list[str], tags=["tasks"])
-def list_cleaners():
-    return hk.CLEANERS
+app.include_router(board.router)
 
 
 @app.get("/api/health", include_in_schema=False)

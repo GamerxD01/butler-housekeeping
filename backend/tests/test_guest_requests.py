@@ -49,7 +49,7 @@ def test_partly_unclear_request_keeps_the_clear_part_and_asks_staff_about_the_re
     assert body["status"] == "needs_review"
     assert [t["title"] for t in body["tasks"]] == ["Bring more pillows"]
     review = client.get("/api/requests?status=needs_review").json()
-    assert [r["id"] for r in review] == [body["id"]]
+    assert body["id"] in [r["id"] for r in review]
 
 
 def test_when_the_ai_fails_the_request_is_kept_for_staff_and_can_be_retried(client, fake_ai):

@@ -9,13 +9,25 @@ from app.seed import seed
 
 
 @pytest.fixture
-def client():
-    """A fresh in-memory database with the 10 demo rooms, and the AI switched off unless a test fakes it."""
+def engine():
+    """A fresh in-memory database with the 500 demo rooms."""
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     SQLModel.metadata.create_all(engine)
     with Session(engine) as session:
         seed(session)
+    return engine
 
+
+@pytest.fixture
+def session(engine):
+    """For testing the rules in housekeeping.py directly."""
+    with Session(engine) as session:
+        yield session
+
+
+@pytest.fixture
+def client(engine):
+    """For testing through the API, on the same database as `session`."""
     def session_override():
         with Session(engine) as session:
             yield session

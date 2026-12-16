@@ -1,6 +1,7 @@
 """Database tables. Four of them, kept deliberately small.
 
-Room          one row per hotel room; `status` is what the board groups by.
+Room          one row per hotel room; `status` is what the board groups by, `priority` and
+              `ready_by` mark a promise to the next guest.
 Task          work or a note attached to a room (cleaning, a guest request, a guest note).
 GuestRequest  the guest's exact words, stored before any AI runs, so nothing is lost.
 BookingEvent  every booking update we have seen, used to ignore repeats and late arrivals.
@@ -39,6 +40,12 @@ class TaskSource(str, Enum):
     staff = "staff"
 
 
+class Priority(str, Enum):
+    normal = "normal"
+    high = "high"
+    urgent = "urgent"
+
+
 class RequestStatus(str, Enum):
     processed = "processed"        # AI turned it into tasks/notes
     needs_review = "needs_review"  # a person has to read it
@@ -47,15 +54,20 @@ class RequestStatus(str, Enum):
 
 class Room(SQLModel, table=True):
     number: str = Field(primary_key=True, max_length=10)
-    floor: int
-    status: RoomStatus
+    floor: int = Field(index=True)
+    status: RoomStatus = Field(index=True)
     guest_name: str | None = None
     departs_on: date | None = None
-    arriving_today: bool = False
+    arriving_today: bool = Field(default=False, index=True)
     cleaned_by: str | None = None
     status_changed_at: datetime = Field(default_factory=utcnow)
     # Time of the newest booking change applied to this room; older updates are ignored.
     last_event_at: datetime | None = None
+    # A promise about the next guest, e.g. "Paid early check-in, ready by 12:00".
+    # Kept on the room (not the task) because it is often set before the cleaning task exists.
+    priority: Priority = Field(default=Priority.normal, index=True)
+    ready_by: datetime | None = Field(default=None, index=True)
+    priority_reason: str | None = Field(default=None, max_length=80)
 
 
 class GuestRequest(SQLModel, table=True):
@@ -70,10 +82,10 @@ class GuestRequest(SQLModel, table=True):
 class Task(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     room_number: str = Field(foreign_key="room.number", index=True)
-    kind: TaskKind
+    kind: TaskKind = Field(index=True)
     title: str
-    status: TaskStatus = TaskStatus.open
-    assignee: str | None = None
+    status: TaskStatus = Field(default=TaskStatus.open, index=True)
+    assignee: str | None = Field(default=None, index=True)
     source: TaskSource = TaskSource.system
     request_id: int | None = Field(default=None, foreign_key="guestrequest.id")
     created_at: datetime = Field(default_factory=utcnow)

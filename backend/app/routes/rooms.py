@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select
 
 from app import housekeeping as hk
 from app.db import get_session
-from app.models import GuestRequest, Room, RoomStatus, Task, TaskStatus
-from app.schemas import CheckIn, GuestRequestOut, NewGuestRequest, RoomOut, TaskOut
+from app.models import GuestRequest, Room, RoomStatus, Task, TaskKind
+from app.schemas import CheckIn, GuestRequestOut, NewGuestRequest, RoomOut, RoomPage, SetPriority, TaskOut
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
@@ -15,16 +15,27 @@ def task_out(task: Task, requests: dict[int, GuestRequest]) -> TaskOut:
 
 
 def rooms_out(session: Session, rooms: list[Room]) -> list[RoomOut]:
-    numbers = [room.number for room in rooms]
-    tasks = list(session.exec(
-        select(Task).where(Task.status == TaskStatus.open, Task.room_number.in_(numbers)).order_by(Task.created_at)
-    ))
-    request_ids = {task.request_id for task in tasks if task.request_id}
+    """Rooms with their open tasks, why they need attention, and who could take them. A few queries per call,
+    whatever the number of rooms."""
+    now = hk.now()
+    tasks = hk.open_tasks_by_room(session, [room.number for room in rooms])
+    request_ids = {t.request_id for room_tasks in tasks.values() for t in room_tasks if t.request_id}
     requests = {r.id: r for r in session.exec(select(GuestRequest).where(GuestRequest.id.in_(request_ids)))}
-    by_room: dict[str, list[TaskOut]] = {number: [] for number in numbers}
-    for task in tasks:
-        by_room[task.room_number].append(task_out(task, requests))
-    return [RoomOut(**room.model_dump(), open_tasks=by_room[room.number]) for room in rooms]
+    to_check = hk.rooms_to_check(session)
+    needs_someone = any(t.kind == TaskKind.cleaning and t.assignee is None for ts in tasks.values() for t in ts)
+    load = hk.workload(session) if needs_someone else {}
+    out = []
+    for room in rooms:
+        room_tasks = tasks[room.number]
+        free = any(t.kind == TaskKind.cleaning and t.assignee is None for t in room_tasks)
+        out.append(RoomOut(
+            **room.model_dump(),
+            open_tasks=[task_out(t, requests) for t in room_tasks],
+            deadline=hk.deadline(room, now),
+            reasons=hk.needs_attention(room, room_tasks, room.number in to_check, now),
+            suggested_cleaner=hk.suggest_cleaner(room, load) if free else None,
+        ))
+    return out
 
 
 def request_out(session: Session, request: GuestRequest) -> GuestRequestOut:
@@ -32,17 +43,49 @@ def request_out(session: Session, request: GuestRequest) -> GuestRequestOut:
     return GuestRequestOut(**request.model_dump(), tasks=tasks)
 
 
-@router.get("", response_model=list[RoomOut])
-def list_rooms(session: Session = Depends(get_session)):
-    """All rooms. Rooms with a guest arriving today come first, then by number."""
-    rooms = list(session.exec(select(Room)))
-    rooms.sort(key=lambda r: (not r.arriving_today, r.number))
-    return rooms_out(session, rooms)
+@router.get("", response_model=RoomPage)
+def list_rooms(
+    q: str | None = Query(None, description='"103" = that room, "3" or "3xx" = floor 3, text = guest name'),
+    status: RoomStatus | None = None,
+    floor: int | None = None,
+    cleaner: str | None = Query(None, description="Rooms with open work for this cleaner"),
+    priority: bool = Query(False, description="Only priority rooms"),
+    arriving: bool = Query(False, description="Only rooms with a guest arriving today"),
+    unassigned: bool = Query(False, description="Only dirty rooms nobody is cleaning"),
+    attention: bool = Query(False, description="Only rooms that need attention"),
+    limit: int = Query(25, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+):
+    """Rooms matching the filters, one page at a time. Filtering runs in the database.
+    Priority rooms first, then rooms with a guest arriving today, then by floor and number."""
+    only = {a.room.number for a in hk.attention_list(session, hk.now())} if attention else None
+    rooms, total = hk.filter_rooms(session, q=q, status=status, floor=floor, cleaner=cleaner, priority=priority,
+                                   arriving=arriving, unassigned=unassigned, only=only, limit=limit, offset=offset)
+    return RoomPage(rooms=rooms_out(session, rooms), total=total)
 
 
 @router.get("/{number}", response_model=RoomOut)
 def get_room(number: str, session: Session = Depends(get_session)):
     return rooms_out(session, [hk.get_room(session, number)])[0]
+
+
+@router.post("/{number}/priority", response_model=RoomOut)
+def set_priority(number: str, body: SetPriority, session: Session = Depends(get_session)):
+    """Mark a room high or urgent, optionally with a ready-by time today (hotel time) and a reason.
+    Its cleaning job then goes to the top of the cleaner's queue."""
+    room = hk.get_room(session, number)
+    hk.set_priority(room, body.level, body.ready_by, body.reason, hk.now())
+    session.commit()
+    return rooms_out(session, [room])[0]
+
+
+@router.delete("/{number}/priority", response_model=RoomOut)
+def clear_priority(number: str, session: Session = Depends(get_session)):
+    room = hk.get_room(session, number)
+    hk.clear_priority(room)
+    session.commit()
+    return rooms_out(session, [room])[0]
 
 
 @router.post("/{number}/check-out", response_model=RoomOut)

@@ -1,17 +1,29 @@
 """The housekeeping rules. Routes call these; nothing here knows about HTTP requests.
 
     occupied --check out--> dirty (+ cleaning task) --task completed--> ready --check in--> occupied
+
+At 500+ rooms nobody can scroll to find what matters, so this file also decides:
+  needs_attention()  why a room needs action now (one rule for managers and cleaners)
+  urgency()          the order that list is shown in
+  cleaner_queue()    a cleaner's jobs: priority first, then ready-by, then oldest
+  suggest_cleaner()  who should take a room: same floor first, then the least busy
 """
 
-from datetime import datetime, timezone
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from sqlalchemy import func, or_
 from sqlmodel import Session, select
 
 from app import ai
 from app.models import (
     BookingEvent,
     GuestRequest,
+    Priority,
     RequestStatus,
     Room,
     RoomStatus,
@@ -22,7 +34,21 @@ from app.models import (
     utcnow,
 )
 
-CLEANERS = ["Asha", "Ravi", "Meena", "Joseph"]
+# Each cleaner's home floor; None = a floater who covers any floor.
+# Used to suggest who should take a room (same floor first) and what a cleaner can pick up.
+CLEANERS: dict[str, int | None] = {
+    "Asha": 1, "Ravi": 2, "Meena": 3, "Joseph": 4, "Priya": 5,
+    "Arjun": 6, "Fatima": 7, "Karan": 8, "Divya": 9, "Sunil": 10,
+    "Neha": None, "Imran": None,
+}
+
+HOTEL_TZ = ZoneInfo(os.getenv("HOTEL_TZ", "Asia/Kolkata"))  # "ready by 12:00" means 12:00 at the hotel
+CHECK_IN_TIME = time(14, 0)          # a guest arriving today expects the room by then
+DIRTY_TOO_LONG = timedelta(hours=2)  # a dirty room nobody has finished after this long
+AT_RISK = timedelta(minutes=45)      # less than this left before a deadline
+PRIORITY_RANK = {Priority.urgent: 0, Priority.high: 1, Priority.normal: 2}
+URGENT = {"overdue", "at_risk", "priority", "arriving_not_ready"}
+NEVER = datetime.max.replace(tzinfo=timezone.utc)  # sorts rooms without a deadline last
 
 
 # ---------- lookups ----------
@@ -78,9 +104,15 @@ def check_out(session: Session, room: Room, at: datetime) -> None:
 
 
 def check_in(session: Session, room: Room, at: datetime, guest_name: str | None = None) -> None:
+    # The booking system is the source of truth: if it says a guest is in, they are in.
+    # A cleaning task left open from before no longer applies; the next check-out creates a new one.
+    for task in open_tasks(session, room.number, TaskKind.cleaning):
+        task.status = TaskStatus.done
+        task.completed_at = at
     _set_status(room, RoomStatus.occupied, at)
     room.guest_name = guest_name
     room.arriving_today = False
+    clear_priority(room)  # the promise was for this arrival
 
 
 def complete_task(session: Session, task: Task, at: datetime) -> None:
@@ -108,6 +140,248 @@ def take_task(task: Task, cleaner: str) -> None:
     if task.assignee is not None and task.assignee != cleaner:
         raise HTTPException(409, f"{task.assignee} already took this. Pick another room.")
     assign_task(task, cleaner)
+
+
+# ---------- priority rooms ----------
+
+def hotel_today_at(clock: time, now: datetime) -> datetime:
+    """Today's date at the hotel, at the given local time, as UTC."""
+    local_day = now.astimezone(HOTEL_TZ).date()
+    return datetime.combine(local_day, clock, HOTEL_TZ).astimezone(timezone.utc)
+
+
+def set_priority(room: Room, level: Priority, ready_by: time | None, reason: str | None, now: datetime) -> None:
+    if level == Priority.normal:
+        clear_priority(room)
+        return
+    deadline = None
+    if ready_by is not None:
+        deadline = hotel_today_at(ready_by, now)
+        if deadline <= now:
+            raise HTTPException(422, f"{ready_by:%H:%M} has already passed today. Pick a later time.")
+    room.priority = level
+    room.ready_by = deadline
+    room.priority_reason = (reason or "").strip() or None
+
+
+def clear_priority(room: Room) -> None:
+    room.priority = Priority.normal
+    room.ready_by = None
+    room.priority_reason = None
+
+
+# ---------- what needs attention ----------
+
+def deadline(room: Room, now: datetime) -> datetime | None:
+    """When the room must be ready: its ready-by time, else check-in time for a guest arriving today."""
+    if room.status == RoomStatus.ready:
+        return None
+    if room.ready_by is not None:
+        return to_utc(room.ready_by)
+    if room.arriving_today:
+        return hotel_today_at(CHECK_IN_TIME, now)
+    return None
+
+
+def needs_attention(room: Room, tasks: list[Task], to_check: bool, now: datetime) -> list[str]:
+    """Why this room needs someone to act now. An empty list means it doesn't.
+    `tasks` are the room's open tasks; `to_check` = a guest request is waiting for staff."""
+    reasons = []
+    due = deadline(room, now)
+    if due is not None:
+        if now >= due:
+            reasons.append("overdue")
+        elif due - now <= AT_RISK:
+            reasons.append("at_risk")
+    not_ready = room.status != RoomStatus.ready
+    if room.priority != Priority.normal and not_ready:
+        reasons.append("priority")
+    if room.arriving_today and not_ready:
+        reasons.append("arriving_not_ready")
+    if room.status == RoomStatus.dirty:
+        cleaning = [t for t in tasks if t.kind == TaskKind.cleaning]
+        if not cleaning or any(t.assignee is None for t in cleaning):
+            reasons.append("unassigned")
+        if now - to_utc(room.status_changed_at) > DIRTY_TOO_LONG:
+            reasons.append("dirty_too_long")
+    if any(t.kind == TaskKind.request for t in tasks):
+        reasons.append("open_request")
+    if to_check:
+        reasons.append("request_to_check")
+    return reasons
+
+
+def urgency(room: Room, reasons: list[str], now: datetime) -> tuple:
+    """Sort key, most urgent first: overdue, then nearest deadline, then priority, then waiting longest."""
+    return ("overdue" not in reasons, deadline(room, now) or NEVER, PRIORITY_RANK[room.priority],
+            to_utc(room.status_changed_at), room.number)
+
+
+@dataclass
+class Attention:
+    room: Room
+    reasons: list[str]
+    tasks: list[Task]  # the room's open tasks
+    deadline: datetime | None
+
+
+def open_tasks_by_room(session: Session, numbers: list[str]) -> dict[str, list[Task]]:
+    by_room: dict[str, list[Task]] = {number: [] for number in numbers}
+    if numbers:
+        query = select(Task).where(Task.status == TaskStatus.open, Task.room_number.in_(numbers)).order_by(Task.created_at)
+        for task in session.exec(query):
+            by_room[task.room_number].append(task)
+    return by_room
+
+
+def rooms_to_check(session: Session) -> set[str]:
+    query = select(GuestRequest.room_number).where(GuestRequest.status == RequestStatus.needs_review)
+    return set(session.exec(query))
+
+
+def attention_list(session: Session, now: datetime, floor: int | None = None) -> list[Attention]:
+    """Every room that needs action, most urgent first.
+    Only rooms that could need attention are loaded (dirty, priority, arriving, open requests), not all rooms."""
+    to_check = rooms_to_check(session)
+    with_requests = select(Task.room_number).where(Task.status == TaskStatus.open, Task.kind == TaskKind.request)
+    query = select(Room).where(or_(
+        Room.status == RoomStatus.dirty, Room.priority != Priority.normal, Room.arriving_today.is_(True),
+        Room.number.in_(with_requests), Room.number.in_(to_check)))
+    if floor is not None:
+        query = query.where(Room.floor == floor)
+    rooms = list(session.exec(query))
+    tasks = open_tasks_by_room(session, [room.number for room in rooms])
+    items = []
+    for room in rooms:
+        reasons = needs_attention(room, tasks[room.number], room.number in to_check, now)
+        if reasons:
+            items.append(Attention(room, reasons, tasks[room.number], deadline(room, now)))
+    items.sort(key=lambda a: urgency(a.room, a.reasons, now))
+    return items
+
+
+def get_cleaner_floor(name: str) -> int | None:
+    if name not in CLEANERS:
+        raise HTTPException(404, f"{name} is not on the cleaner list.")
+    return CLEANERS[name]
+
+
+def attention_for_cleaner(items: list[Attention], name: str) -> list[Attention]:
+    """A cleaner sees their own urgent work, plus urgent work nobody has on their floor (floaters: any floor).
+    Sorted priority first, then deadline."""
+    home = get_cleaner_floor(name)
+    work = lambda a: [t for t in a.tasks if t.kind != TaskKind.note]  # noqa: E731
+
+    def mine(a: Attention) -> bool:
+        return any(t.assignee == name for t in work(a))
+
+    def can_take(a: Attention) -> bool:
+        on_my_floor = home is None or a.room.floor == home
+        urgent_free = any(t.assignee is None and (t.kind == TaskKind.request or URGENT & set(a.reasons)) for t in work(a))
+        return on_my_floor and urgent_free
+
+    chosen = [a for a in items if mine(a) or can_take(a)]
+    return sorted(chosen, key=lambda a: (PRIORITY_RANK[a.room.priority], a.deadline or NEVER, a.room.number))
+
+
+# ---------- who does what ----------
+
+def workload(session: Session) -> dict[str, tuple[int, bool]]:
+    """For each cleaner: (open jobs, holds an urgent or high-priority cleaning job)."""
+    open_work = (Task.status == TaskStatus.open, Task.kind != TaskKind.note, Task.assignee.is_not(None))
+    counts = dict(session.exec(select(Task.assignee, func.count()).where(*open_work).group_by(Task.assignee)).all())
+    urgent = set(session.exec(select(Task.assignee).join(Room, Room.number == Task.room_number)
+                              .where(*open_work, Room.priority != Priority.normal)))
+    return {name: (counts.get(name, 0), name in urgent) for name in CLEANERS}
+
+
+def suggest_cleaner(room: Room, load: dict[str, tuple[int, bool]]) -> str:
+    """Someone whose home floor this is, then a floater, then anyone; inside each group,
+    someone not already on a priority job, then the fewest open jobs."""
+    def key(name: str):
+        home = CLEANERS[name]
+        group = 0 if home == room.floor else 1 if home is None else 2
+        jobs, has_urgent = load[name]
+        return (group, has_urgent, jobs, name)
+    return min(CLEANERS, key=key)
+
+
+def cleaner_queue(session: Session, name: str, now: datetime) -> list[tuple[Task, Room]]:
+    """A cleaner's open jobs in the order to do them: priority first, then ready-by, then oldest.
+    Cleaners are never idle, so a priority job jumps to the top instead of waiting for a gap."""
+    get_cleaner_floor(name)
+    query = (select(Task, Room).join(Room, Room.number == Task.room_number)
+             .where(Task.assignee == name, Task.status == TaskStatus.open, Task.kind != TaskKind.note))
+    rows = list(session.exec(query))
+    return sorted(rows, key=lambda row: (PRIORITY_RANK[row[1].priority], deadline(row[1], now) or NEVER,
+                                         to_utc(row[0].created_at)))
+
+
+# ---------- search and filters ----------
+
+def parse_search(text: str) -> tuple[str, object] | None:
+    """"103" = that room, "3" or "3xx" = floor 3, anything else = a guest's name."""
+    text = text.strip().lower()
+    if not text:
+        return None
+    if re.fullmatch(r"\d{3,4}", text):
+        return ("room", text)
+    floor = re.fullmatch(r"(\d{1,2})(xx)?", text)
+    if floor:
+        return ("floor", int(floor.group(1)))
+    return ("guest", text)
+
+
+def filter_rooms(session: Session, *, q: str | None = None, status: RoomStatus | None = None, floor: int | None = None,
+                 cleaner: str | None = None, priority: bool = False, arriving: bool = False, unassigned: bool = False,
+                 only: set[str] | None = None, limit: int = 25, offset: int = 0) -> tuple[list[Room], int]:
+    """Filtering happens in the database, so it still works with thousands of rooms."""
+    query = select(Room)
+    search = parse_search(q or "")
+    if search and search[0] == "room":
+        query = query.where(Room.number == search[1])
+    elif search and search[0] == "floor":
+        query = query.where(Room.floor == search[1])
+    elif search:
+        query = query.where(func.lower(Room.guest_name).contains(search[1]))
+    if status is not None:
+        query = query.where(Room.status == status)
+    if floor is not None:
+        query = query.where(Room.floor == floor)
+    if cleaner:
+        query = query.where(Room.number.in_(
+            select(Task.room_number).where(Task.assignee == cleaner, Task.status == TaskStatus.open)))
+    if priority:
+        query = query.where(Room.priority != Priority.normal)
+    if arriving:
+        query = query.where(Room.arriving_today.is_(True))
+    if unassigned:
+        query = query.where(Room.status == RoomStatus.dirty, Room.number.in_(select(Task.room_number).where(
+            Task.status == TaskStatus.open, Task.kind == TaskKind.cleaning, Task.assignee.is_(None))))
+    if only is not None:
+        query = query.where(Room.number.in_(only))
+    total = session.exec(select(func.count()).select_from(query.subquery())).one()
+    page = query.order_by((Room.priority != Priority.normal).desc(), Room.arriving_today.desc(), Room.floor, Room.number)
+    return list(session.exec(page.offset(offset).limit(limit))), total
+
+
+def summary(session: Session, items: list[Attention]) -> dict[str, int]:
+    """The counts across the top of the manager's board."""
+    by_status = dict(session.exec(select(Room.status, func.count()).group_by(Room.status)).all())
+    unassigned_dirty = session.exec(select(func.count()).select_from(Room).where(
+        Room.status == RoomStatus.dirty, Room.number.in_(select(Task.room_number).where(
+            Task.status == TaskStatus.open, Task.kind == TaskKind.cleaning, Task.assignee.is_(None))))).one()
+    return {
+        "dirty": by_status.get(RoomStatus.dirty, 0),
+        "ready": by_status.get(RoomStatus.ready, 0),
+        "occupied": by_status.get(RoomStatus.occupied, 0),
+        "unassigned": unassigned_dirty,
+        "priority": session.exec(select(func.count()).select_from(Room).where(Room.priority != Priority.normal)).one(),
+        "overdue": sum("overdue" in a.reasons for a in items),
+        "attention": len(items),
+        "to_check": session.exec(select(func.count()).select_from(GuestRequest).where(
+            GuestRequest.status == RequestStatus.needs_review)).one(),
+    }
 
 
 # ---------- booking updates (may repeat or arrive late) ----------

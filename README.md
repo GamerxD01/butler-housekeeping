@@ -203,9 +203,12 @@ in one panel; tap a square to open the room.
 
 **"What needs me now?"** One rule, `needs_attention()` in `housekeeping.py`, returns the reasons a room needs
 action: overdue, at risk (under 45 minutes left), priority, guest arriving and not ready, nobody on it, dirty over
-2 hours, open guest request, request to check. The manager's Needs attention tab lists every such room,
-most urgent first (overdue, then nearest deadline, then priority, then longest waiting), with one-tap
-"Assign <suggested cleaner>", "Priority" and "Open". A room leaves the list as soon as its reason is resolved,
+2 hours, open guest request, request to check. The manager's Needs attention tab shows every such room in
+sections, most urgent section first: overdue, at risk, guest arriving, priority, requests to check, guest requests,
+nobody on it, dirty over 2 hours. A room sits in the first section it qualifies for, so it appears once, and rooms are
+in number order inside a section. A search box narrows it to a room, a floor, a guest, a cleaner or a request
+("shampoo"). Each row has one-tap "Assign <suggested cleaner>" (cleaning or a guest request), "Priority" and "Open".
+The API (`GET /api/attention`) still returns rooms most urgent first; the sections are how the screen shows them. A room leaves the list as soon as its reason is resolved,
 because the list is computed, not stored.
 
 **"Room 302 has a paid early check-in and must be ready by 12:00."** The manager marks it urgent or high, with a

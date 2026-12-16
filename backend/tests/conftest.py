@@ -27,4 +27,4 @@ def client():
 
 @pytest.fixture(autouse=True)
 def no_real_ai(monkeypatch):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)

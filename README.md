@@ -29,7 +29,7 @@ cd backend
 python -m venv .venv
 .venv\Scripts\activate            # Windows. On macOS/Linux: source .venv/bin/activate
 pip install -r requirements-dev.txt
-set GEMINI_API_KEY=your-key       # optional. macOS/Linux: export GEMINI_API_KEY=your-key
+set NVIDIA_API_KEY=your-key       # optional. macOS/Linux: export NVIDIA_API_KEY=your-key
 uvicorn app.main:app --reload     # http://127.0.0.1:8000, seeds 10 rooms on first start
 
 # 2. Board (from frontend/, in a second terminal)
@@ -38,11 +38,12 @@ npm install
 npm run dev                       # http://localhost:5173, forwards /api to the API
 ```
 
-Without `GEMINI_API_KEY` everything works, and every guest request goes to "Requests to check".
-Get a free key at https://aistudio.google.com/apikey.
+Without `NVIDIA_API_KEY` everything works, and every guest request goes to "Requests to check".
+Get a key at https://build.nvidia.com (sign in, open a model, "Get API Key"). The default model is
+`meta/llama-3.3-70b-instruct`; set `NVIDIA_MODEL` to use another one from that catalogue.
 
 ```bash
-cd backend && pytest              # 16 tests
+cd backend && pytest              # 20 tests
 python -m app.seed --reset        # wipe the database and start again with the 10 demo rooms
 ```
 
@@ -85,7 +86,7 @@ curl -X POST localhost:8000/api/events -H "Content-Type: application/json" -d '[
 backend/app/
   models.py        4 tables: Room, Task, GuestRequest, BookingEvent
   housekeeping.py  the rules (check out, complete, booking updates, guest requests)
-  ai.py            the Gemini call, its JSON shape and its failure messages
+  ai.py            the NVIDIA call, its JSON shape and its failure messages
   routes/          thin HTTP layer: rooms, tasks, requests, events
   seed.py          10 demo rooms
 backend/tests/     rooms, booking updates, guest requests (AI faked)
@@ -107,7 +108,7 @@ One service serves both the board and the API, so there is one link and no CORS 
 1. Create a free Postgres database on [Neon](https://neon.tech) and copy its connection string.
 2. Push this folder to GitHub. On [Render](https://render.com) choose **New > Blueprint** and pick the repo
    (it reads `render.yaml` and builds the `Dockerfile`).
-3. Set `DATABASE_URL` (from Neon) and `GEMINI_API_KEY`. The key stays on the server and never reaches the browser.
+3. Set `DATABASE_URL` (from Neon) and `NVIDIA_API_KEY`. The key stays on the server and never reaches the browser.
 
 Render's free plan sleeps after 15 minutes without visits, and the first visit after that takes about a minute.
 A free uptime monitor (for example UptimeRobot) calling `/api/health` every 10 minutes keeps it awake.

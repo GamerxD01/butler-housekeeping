@@ -79,3 +79,40 @@ def test_an_ai_answer_with_no_items_is_never_silently_accepted():
 
     assert checked.needs_review is True
     assert checked.reason
+
+
+class FakeNvidia:
+    """Stands in for the OpenAI client pointed at NVIDIA, returning a fixed reply (or raising)."""
+    reply: object = ""
+
+    def __init__(self, **_):
+        self.chat = self
+        self.completions = self
+
+    def create(self, **_):
+        if isinstance(FakeNvidia.reply, Exception):
+            raise FakeNvidia.reply
+        message = type("M", (), {"content": FakeNvidia.reply})
+        return type("R", (), {"choices": [type("C", (), {"message": message})]})
+
+
+@pytest.mark.parametrize("reply, expected", [
+    ('{"items":[{"kind":"task","title":"Bring extra towels"}],"needs_review":false}', ["Bring extra towels"]),
+    ('```json\n{"items":[{"kind":"note","title":"Skip cleaning today"}],"needs_review":false}\n```', ["Skip cleaning today"]),
+])
+def test_nvidia_answers_are_parsed(monkeypatch, reply, expected):
+    monkeypatch.setenv("NVIDIA_API_KEY", "test")
+    monkeypatch.setattr("openai.OpenAI", FakeNvidia)
+    FakeNvidia.reply = reply
+
+    assert [i.title for i in ai.interpret_request("towels please").items] == expected
+
+
+@pytest.mark.parametrize("reply", ["not json at all", ConnectionError("down")])
+def test_a_bad_or_missing_nvidia_answer_becomes_a_readable_reason(monkeypatch, reply):
+    monkeypatch.setenv("NVIDIA_API_KEY", "test")
+    monkeypatch.setattr("openai.OpenAI", FakeNvidia)
+    FakeNvidia.reply = reply
+
+    with pytest.raises(ai.AIUnavailable, match="Nothing was added"):
+        ai.interpret_request("towels please")

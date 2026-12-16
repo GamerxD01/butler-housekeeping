@@ -3,7 +3,8 @@
 NVIDIA's API (build.nvidia.com) speaks the OpenAI format, so the standard `openai` package is used
 with NVIDIA's address. NVIDIA retires models often, so no model is hard-coded: the app asks which
 models the key can use, ranks them, and moves to the next one if a model is gone.
-Set NVIDIA_MODEL to pin one instead.
+When the server starts, warm_up() sends one test message to the likeliest models and keeps
+the fastest ones that answer correctly. Set NVIDIA_MODEL to pin one instead.
 
 Rules this module guarantees:
 - The LLM must answer in a fixed JSON shape; anything else counts as a failure.
@@ -15,6 +16,8 @@ import json
 import logging
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
@@ -87,7 +90,10 @@ PREFERRED = [
 ]
 # Models that can't do this job: embeddings, rerankers, safety filters, vision, speech, parsing.
 UNSUITABLE = re.compile(r"embed|rerank|guard|safety|reward|retriev|parse|vision|-vl|vlm|clip|ocr|asr|tts|translat|coder|base$")
-_models: list[str] | None = None  # ranked list, fetched once per server start
+_models: list[str] | None = None  # best first; set by warm_up() or on first use
+_no_guided: set[str] = set()      # models that refused guided JSON, so we don't ask them again
+PROBE_TEXT = "Two extra towels please."
+PROBE_SIZE = 8                    # how many candidates warm_up() tries at once
 
 
 def _version_key(model_id: str) -> list:
@@ -96,31 +102,19 @@ def _version_key(model_id: str) -> list:
 
 
 def rank_models(ids: list[str]) -> list[str]:
+    """A first guess from names alone: known good families first, unsuitable models removed."""
     usable = [m for m in ids if not UNSUITABLE.search(m.lower())]
 
-    def rank(model_id: str):
-        family = next((i for i, p in enumerate(PREFERRED) if re.search(p, model_id.lower())), len(PREFERRED))
-        return family
+    def family(model_id: str) -> int:
+        return next((i for i, p in enumerate(PREFERRED) if re.search(p, model_id.lower())), len(PREFERRED))
 
-    ranked = sorted(usable, key=_version_key, reverse=True)  # newest first within each family
-    return sorted(ranked, key=rank)  # stable: keeps that order inside a family
-
-
-def candidate_models(client) -> list[str]:
-    pinned = os.getenv("NVIDIA_MODEL")
-    if pinned:
-        return [pinned]
-    global _models
-    if _models is None:
-        _models = rank_models([m.id for m in client.models.list()])
-        log.info("NVIDIA models, best first: %s", ", ".join(_models[:5]))
-    return _models
+    newest_first = sorted(usable, key=_version_key, reverse=True)
+    return sorted(newest_first, key=family)  # stable: keeps newest first inside a family
 
 
-def _gone(model_id: str) -> None:
-    """NVIDIA retired this model: stop trying it."""
-    if _models and model_id in _models:
-        _models.remove(model_id)
+def _client():
+    from openai import OpenAI
+    return OpenAI(base_url=BASE_URL, api_key=os.environ["NVIDIA_API_KEY"], timeout=TIMEOUT_S, max_retries=0)
 
 
 def _json_part(answer: str) -> str:
@@ -130,39 +124,90 @@ def _json_part(answer: str) -> str:
     return answer[start:end + 1] if start != -1 and end > start else answer
 
 
-def interpret_request(text: str) -> Interpretation:
-    api_key = os.getenv("NVIDIA_API_KEY")
-    if not api_key:
-        raise AIUnavailable("AI is switched off.")
-
-    from openai import APIStatusError, BadRequestError, OpenAI
+def _ask(client, model: str, text: str) -> Interpretation:
+    """One model, one message. Raises on any failure; the caller decides what to do."""
+    from openai import BadRequestError
 
     schema = Interpretation.model_json_schema()
-    messages = [
+    request = dict(model=model, temperature=0, max_tokens=800, messages=[
         {"role": "system", "content": f"{INSTRUCTIONS}\n\nAnswer with JSON only, matching this schema:\n{json.dumps(schema)}"},
         {"role": "user", "content": f"Guest message:\n<<<\n{text}\n>>>"},
-    ]
+    ])
+    response = None
+    if model not in _no_guided:
+        try:
+            # Guided decoding: the model can only produce the schema's shape.
+            response = client.chat.completions.create(**request, extra_body={"nvext": {"guided_json": schema}})
+        except BadRequestError as error:
+            # Not every model accepts it; the prompt and the check below still apply.
+            log.warning("%s refused guided JSON, asking without it: %s", model, str(error)[:200])
+            _no_guided.add(model)
+    if response is None:
+        response = client.chat.completions.create(**request)
+    return check(Interpretation.model_validate_json(_json_part(response.choices[0].message.content or "")))
+
+
+def probe(client, models: list[str]) -> list[str]:
+    """Send one test request to each model at once. Returns those that answered correctly, fastest first."""
+    def timed(model: str):
+        started = time.monotonic()
+        try:
+            result = _ask(client, model, PROBE_TEXT)
+            if result.items and not result.needs_review:
+                return model, time.monotonic() - started
+        except Exception as error:
+            log.info("Probe: %s failed (%s)", model, type(error).__name__)
+        return model, None
+
+    with ThreadPoolExecutor(max_workers=len(models) or 1) as pool:
+        results = list(pool.map(timed, models))
+    return [m for m, seconds in sorted((r for r in results if r[1] is not None), key=lambda r: r[1])]
+
+
+def warm_up() -> None:
+    """At server start: list the key's models, test the most likely ones, and keep the fastest that work.
+    Runs in the background, so the server is usable straight away."""
+    global _models
+    if not os.getenv("NVIDIA_API_KEY") or os.getenv("NVIDIA_MODEL"):
+        return
     try:
-        client = OpenAI(base_url=BASE_URL, api_key=api_key, timeout=TIMEOUT_S, max_retries=1)
+        client = _client()
+        ranked = rank_models([m.id for m in client.models.list()])
+        working = probe(client, ranked[:PROBE_SIZE])
+        _models = working + [m for m in ranked if m not in working]
+        log.info("NVIDIA models that passed the test, fastest first: %s", ", ".join(working) or "none")
+    except Exception as error:
+        log.error("NVIDIA warm-up failed: %s: %s", type(error).__name__, error)
+
+
+def candidate_models(client) -> list[str]:
+    pinned = os.getenv("NVIDIA_MODEL")
+    if pinned:
+        return [pinned]
+    global _models
+    if _models is None:  # warm-up hasn't finished: fall back to the name-based guess
+        _models = rank_models([m.id for m in client.models.list()])
+    return _models
+
+
+def interpret_request(text: str) -> Interpretation:
+    if not os.getenv("NVIDIA_API_KEY"):
+        raise AIUnavailable("AI is switched off.")
+
+    from openai import APIStatusError
+
+    try:
+        client = _client()
         for model in list(candidate_models(client))[:3]:
-            ask = lambda **extra: client.chat.completions.create(  # noqa: E731
-                model=model, messages=messages, temperature=0, max_tokens=800, **extra)
             try:
-                try:
-                    # Guided decoding: the model can only produce the schema's shape.
-                    response = ask(extra_body={"nvext": {"guided_json": schema}})
-                except BadRequestError as error:
-                    # Not every model accepts guided decoding; the prompt and the check below still apply.
-                    log.warning("%s refused guided JSON, asking without it: %s", model, error)
-                    response = ask()
+                return _ask(client, model, text)
             except APIStatusError as error:
-                if error.status_code in (404, 410):  # model retired or not offered to this key
+                if error.status_code in (404, 410):  # retired, or not offered to this key
                     log.warning("NVIDIA model %s is unavailable (%s), trying the next one", model, error.status_code)
-                    _gone(model)
+                    if _models and model in _models:
+                        _models.remove(model)
                     continue
                 raise
-            answer = _json_part(response.choices[0].message.content or "")
-            return check(Interpretation.model_validate_json(answer))
         raise RuntimeError("no NVIDIA model answered")
     except ValidationError as error:
         log.warning("NVIDIA reply did not match the schema: %s", error)

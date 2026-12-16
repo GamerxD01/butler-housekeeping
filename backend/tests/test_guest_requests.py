@@ -7,6 +7,7 @@ from app.ai import Interpretation, Item
 @pytest.fixture(autouse=True)
 def fresh_model_list(monkeypatch):
     monkeypatch.setattr(ai, "_models", None)
+    monkeypatch.setattr(ai, "_no_guided", set())
     monkeypatch.delenv("NVIDIA_MODEL", raising=False)
 
 
@@ -184,3 +185,26 @@ def test_a_retired_model_is_skipped_and_the_next_one_used(monkeypatch):
     assert [i.title for i in ai.interpret_request("towels").items] == ["Bring towels"]
     assert used == ["nvidia/llama-3.3-nemotron-super-49b-v1", "meta/llama-3.1-70b-instruct"]
     assert ai._models == ["meta/llama-3.1-70b-instruct"]  # the retired one is not tried again
+
+
+def test_warm_up_keeps_the_models_that_answer_correctly_fastest_first(monkeypatch):
+    import time
+
+    class Mixed(FakeNvidia):
+        available = ["a/slow-instruct", "b/broken-instruct", "c/fast-instruct", "d/nv-embed-v1"]
+
+        def create(self, model, **kwargs):
+            if "broken" in model:
+                message = type("M", (), {"content": "sorry, no"})
+                return type("R", (), {"choices": [type("C", (), {"message": message})]})
+            time.sleep(0.2 if "slow" in model else 0.01)
+            return super().create(**kwargs)
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "test")
+    monkeypatch.setattr("openai.OpenAI", Mixed)
+    FakeNvidia.reply = '{"items":[{"kind":"task","title":"Bring 2 towels"}],"needs_review":false}'
+
+    ai.warm_up()
+
+    assert ai._models[:2] == ["c/fast-instruct", "a/slow-instruct"]  # working ones, fastest first
+    assert "d/nv-embed-v1" not in ai._models                          # never a chat model

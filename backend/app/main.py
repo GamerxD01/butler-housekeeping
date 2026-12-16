@@ -1,3 +1,4 @@
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -6,6 +7,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlmodel import Session
 
+from app import ai
 from app import housekeeping as hk
 from app.db import engine, init_db
 from app.routes import events, requests, rooms, tasks
@@ -19,6 +21,7 @@ async def lifespan(_: FastAPI):
     init_db()
     with Session(engine) as session:
         seed(session)
+    threading.Thread(target=ai.warm_up, daemon=True).start()  # picks the AI model in the background
     yield
 
 

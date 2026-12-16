@@ -412,3 +412,5 @@ button.tile { cursor: pointer; }
 .section-label .muted { font-weight: 400; font-variant-numeric: tabular-nums; }
 .asked { font-weight: 700; }
 .tile.dim { opacity: 0.12; }
+.grid-legend button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; background: none; border-radius: 8px; padding: 4px 8px; font: inherit; color: inherit; cursor: pointer; }
+.grid-legend button[aria-pressed='true'] { border-color: var(--ink); background: var(--surface); font-weight: 700; }

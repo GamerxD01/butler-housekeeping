@@ -2,6 +2,7 @@ import type { Overview, Tile } from './api'
 
 type Props = {
   only?: string
+  onOnly?: (group: string | undefined) => void
   overview: Overview | null
   floor?: number // the searched floor stays bright, the others fade
   highlight: string | null // a searched room gets a ring
@@ -23,19 +24,19 @@ function inGroup(tile: Tile, only?: string): boolean {
   return Boolean(tile[only as 'priority' | 'overdue' | 'attention'])
 }
 
-export default function FloorGrid({ overview, floor, highlight, only, onOpen }: Props) {
+export default function FloorGrid({ overview, floor, highlight, only, onOnly, onOpen }: Props) {
   if (!overview) {
     return <div className="grid-panel" aria-busy="true"><div className="grid-skeleton" /></div>
   }
   return (
     <section className="grid-panel" aria-label="Rooms by floor">
-      <div className="grid-legend" aria-hidden="true">
-        <span><i className="tile dirty" /> Dirty</span>
-        <span><i className="tile occupied" /> Occupied</span>
-        <span><i className="tile ready" /> Ready</span>
-        <span><i className="tile occupied priority" /> Priority</span>
-        <span><i className="tile dirty overdue" /> Overdue</span>
-        <span><i className="tile occupied attention" /> Needs attention</span>
+      <div className="grid-legend">
+        <button aria-pressed={only === 'dirty'} onClick={() => onOnly?.(only === 'dirty' ? undefined : 'dirty')}><i className="tile dirty" /> Dirty</button>
+        <button aria-pressed={only === 'occupied'} onClick={() => onOnly?.(only === 'occupied' ? undefined : 'occupied')}><i className="tile occupied" /> Occupied</button>
+        <button aria-pressed={only === 'ready'} onClick={() => onOnly?.(only === 'ready' ? undefined : 'ready')}><i className="tile ready" /> Ready</button>
+        <button aria-pressed={only === 'priority'} onClick={() => onOnly?.(only === 'priority' ? undefined : 'priority')}><i className="tile occupied priority" /> Priority</button>
+        <button aria-pressed={only === 'overdue'} onClick={() => onOnly?.(only === 'overdue' ? undefined : 'overdue')}><i className="tile dirty overdue" /> Overdue</button>
+        <button aria-pressed={only === 'attention'} onClick={() => onOnly?.(only === 'attention' ? undefined : 'attention')}><i className="tile occupied attention" /> Needs attention</button>
       </div>
       {overview.floors.map((row) => (
         <div key={row.floor} className="grid-row" data-faded={floor !== undefined && floor !== row.floor}>

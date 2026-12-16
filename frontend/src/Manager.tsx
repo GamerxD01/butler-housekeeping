@@ -159,6 +159,7 @@ export default function Manager({ onSwitch }: { onSwitch: () => void }) {
         <>
           <FloorGrid
             only={only}
+            onOnly={setOnly}
             overview={overview}
             floor={filters.floor}
             highlight={highlight}

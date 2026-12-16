@@ -411,3 +411,4 @@ button.tile { cursor: pointer; }
 .section-label { font-size: 15px; font-weight: 700; padding: 0 4px; display: flex; gap: 8px; align-items: baseline; }
 .section-label .muted { font-weight: 400; font-variant-numeric: tabular-nums; }
 .asked { font-weight: 700; }
+.tile.dim { opacity: 0.12; }

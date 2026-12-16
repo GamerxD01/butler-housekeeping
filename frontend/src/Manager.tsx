@@ -88,6 +88,15 @@ export default function Manager({ onSwitch }: { onSwitch: () => void }) {
     changed('Demo data reset')
   }
 
+  /** Tapping a count shows only those rooms in the floor grid; tapping it again shows them all. */
+  const [only, setOnly] = useState<string | undefined>()
+  function pick(group: string, target: Partial<RoomFilters> | { attention: string }) {
+    const off = only === group
+    setOnly(off ? undefined : group)
+    if ('attention' in target) { setTab('board'); return }
+    show(off ? {} : target)
+  }
+
   const s = overview?.summary
   return (
     <div className="page">
@@ -127,13 +136,13 @@ export default function Manager({ onSwitch }: { onSwitch: () => void }) {
       )}
 
       <nav className="summary" aria-label="Summary">
-        <Count label="Dirty" value={s?.dirty} tone="dirty" onClick={() => show({ status: 'dirty' })} />
-        <Count label="Ready" value={s?.ready} tone="ready" onClick={() => show({ status: 'ready' })} />
-        <Count label="Occupied" value={s?.occupied} tone="occupied" onClick={() => show({ status: 'occupied' })} />
+        <Count label="Dirty" value={s?.dirty} tone="dirty" onClick={() => pick('dirty', { status: 'dirty' })} />
+        <Count label="Ready" value={s?.ready} tone="ready" onClick={() => pick('ready', { status: 'ready' })} />
+        <Count label="Occupied" value={s?.occupied} tone="occupied" onClick={() => pick('occupied', { status: 'occupied' })} />
         <Count label="Nobody on it" value={s?.unassigned} onClick={() => show({ unassigned: true })} />
-        <Count label="Priority" value={s?.priority} onClick={() => show({ priority: true })} />
-        <Count label="Overdue" value={s?.overdue} tone={s?.overdue ? 'late' : undefined} onClick={() => show({ attention: 'overdue' })} />
-        <Count label="Needs attention" value={s?.attention} onClick={() => show({ attention: '' })} />
+        <Count label="Priority" value={s?.priority} onClick={() => pick('priority', { priority: true })} />
+        <Count label="Overdue" value={s?.overdue} tone={s?.overdue ? 'late' : undefined} onClick={() => pick('overdue', { attention: 'overdue' })} />
+        <Count label="Needs attention" value={s?.attention} onClick={() => pick('attention', { attention: '' })} />
       </nav>
 
       <nav className="tabs-line" aria-label="Views">
@@ -149,6 +158,7 @@ export default function Manager({ onSwitch }: { onSwitch: () => void }) {
       {tab === 'board' && (
         <>
           <FloorGrid
+            only={only}
             overview={overview}
             floor={filters.floor}
             highlight={highlight}

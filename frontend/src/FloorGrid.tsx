@@ -1,6 +1,7 @@
 import type { Overview, Tile } from './api'
 
 type Props = {
+  only?: string
   overview: Overview | null
   floor?: number // the searched floor stays bright, the others fade
   highlight: string | null // a searched room gets a ring
@@ -15,7 +16,14 @@ function label(tile: Tile): string {
 }
 
 /** Every room at a glance: one row per floor, one square per room. Tap a square to open the room. */
-export default function FloorGrid({ overview, floor, highlight, onOpen }: Props) {
+/** Whether a tile is in the group picked from the summary counts (dirty, ready, occupied, priority, overdue, attention). */
+function inGroup(tile: Tile, only?: string): boolean {
+  if (!only) return true
+  if (only === 'dirty' || only === 'ready' || only === 'occupied') return tile.status === only
+  return Boolean(tile[only as 'priority' | 'overdue' | 'attention'])
+}
+
+export default function FloorGrid({ overview, floor, highlight, only, onOpen }: Props) {
   if (!overview) {
     return <div className="grid-panel" aria-busy="true"><div className="grid-skeleton" /></div>
   }
@@ -37,6 +45,7 @@ export default function FloorGrid({ overview, floor, highlight, onOpen }: Props)
               <button
                 key={tile.number}
                 className={[
+                  !inGroup(tile, only) && 'dim',
                   'tile', tile.status,
                   tile.priority && 'priority', tile.overdue && 'overdue', tile.attention && 'attention',
                   tile.number === highlight && 'found',

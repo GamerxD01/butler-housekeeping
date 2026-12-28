@@ -43,7 +43,13 @@ export type Summary = {
 }
 export type Overview = { summary: Summary; floors: { floor: number; rooms: Tile[] }[] }
 
-export type Cleaner = { name: string; floor: number | null; open_jobs: number }
+export type Cleaner = { name: string; floor: number | null; open_jobs: number; on_duty: boolean }
+/** One line of a room's history. `actor` did it; `cleaner` is who it concerns. */
+export type Activity = { at: string; action: string; actor: string | null; cleaner: string | null; note: string | null }
+export type StaffRow = {
+  name: string; floor: number | null; on_duty: boolean; open_jobs: number; done: number; late: number
+  avg_minutes: number | null
+}
 export type QueueItem = { task: Task; room: Room }
 export type Config = { hotel_tz: string; check_in: string }
 
@@ -121,7 +127,15 @@ export const api = {
     call<Room>(`/api/tasks/${taskId}`, { method: 'PATCH', body: { assignee } }),
   take: (taskId: number, cleaner: string) =>
     call<Room>(`/api/tasks/${taskId}/take`, { method: 'POST', body: { cleaner } }),
-  complete: (taskId: number) => call<Room>(`/api/tasks/${taskId}/complete`, { method: 'POST' }),
+  complete: (taskId: number, by: { by?: string; actor?: string } = {}) =>
+    call<Room>(`/api/tasks/${taskId}/complete`, { method: 'POST', body: by }),
+  history: (number: string) => call<Activity[]>(`/api/rooms/${number}/history`),
+  sendBack: (number: string, reason: string) =>
+    call<Room>(`/api/rooms/${number}/send-back`, { method: 'POST', body: { reason: reason || null } }),
+  offShift: (name: string) =>
+    call<{ released: number }>(`/api/cleaners/${encodeURIComponent(name)}/off-shift`, { method: 'POST' }),
+  onShift: (name: string) => call<void>(`/api/cleaners/${encodeURIComponent(name)}/on-shift`, { method: 'POST' }),
+  staffToday: () => call<StaffRow[]>('/api/staff/today'),
   sendRequest: (number: string, text: string) =>
     call<GuestRequest>(`/api/rooms/${number}/requests`, { method: 'POST', body: { text } }),
   requestsToReview: () => call<GuestRequest[]>('/api/requests?status=needs_review'),

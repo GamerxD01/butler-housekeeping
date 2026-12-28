@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, ApiError, type Cleaner, type Priority, type Room, type Task } from './api'
-import { cleaningTask, countdown, hotelClock, jobCount, notes, onDay, REASONS, requests, when } from './format'
+import { api, ApiError, type Activity, type Cleaner, type Priority, type Room, type Task } from './api'
+import { cleaningTask, countdown, historyLine, hotelClock, jobCount, notes, onDay, REASONS, requests, when } from './format'
 import { Check, Close } from './icons'
 
 type Props = {
@@ -14,7 +14,8 @@ type Props = {
 const STATUS_LABEL = { occupied: 'Occupied', dirty: 'Dirty', ready: 'Ready' }
 
 /** Details and actions for one room, shown as a sheet from the bottom of the screen. */
-export default function RoomSheet({ number, editPriority, cleaners, onClose, onChanged }: Props) {
+export default function RoomSheet({ number, editPriority, cleaners: everyone, onClose, onChanged }: Props) {
+  const cleaners = everyone.filter((c) => c.on_duty !== false) // nobody who has gone home for the day
   const dialog = useRef<HTMLDialogElement>(null)
   const [room, setRoom] = useState<Room | null>(null)
   const [busy, setBusy] = useState(false)
@@ -86,6 +87,7 @@ export default function RoomSheet({ number, editPriority, cleaners, onClose, onC
         {room?.status === 'occupied' && <Occupied room={room} cleaners={cleaners} busy={busy} run={run} />}
         {room?.status === 'ready' && <Ready room={room} busy={busy} run={run} />}
         {room && room.status !== 'ready' && <PrioritySection room={room} startOpen={!!editPriority} busy={busy} run={run} />}
+        {room && <History number={number} changed={room.status_changed_at + room.open_tasks.map((t) => t.assignee).join()} />}
 
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>
@@ -100,8 +102,11 @@ function cleanerLabel(c: Cleaner) {
 }
 
 function Dirty({ room, cleaners, busy, run }: { room: Room; cleaners: Cleaner[]; busy: boolean; run: Run }) {
+  const [choosing, setChoosing] = useState(false)
   const task = cleaningTask(room)
   if (!task) return <p className="muted">No cleaning task</p>
+  const cleaned = (by?: string) =>
+    run(() => api.complete(task.id, { by, actor: 'Manager' }), `Room ${room.number} is ready`, true)
   return (
     <>
       <div className="divided stack-4">
@@ -124,9 +129,24 @@ function Dirty({ room, cleaners, busy, run }: { room: Room; cleaners: Cleaner[];
           ))}
         </div>
       </fieldset>
-      <button className="primary green" disabled={busy} onClick={() => run(() => api.complete(task.id), `Room ${room.number} is ready`, true)}>
-        <Check size={22} /> Mark cleaned
-      </button>
+      {choosing ? (
+        <fieldset className="stack-10" disabled={busy}>
+          <legend className="label">Who cleaned it?</legend>
+          <div className="choice-grid">
+            {cleaners.map((c) => (
+              <button key={c.name} className="choice" onClick={() => cleaned(c.name)}>
+                <span className="choice-name">{c.name}</span>
+                <span className="choice-load">{cleanerLabel(c)}</span>
+              </button>
+            ))}
+          </div>
+          <button className="secondary" onClick={() => setChoosing(false)}>Cancel</button>
+        </fieldset>
+      ) : (
+        <button className="primary green" disabled={busy} onClick={() => (task.assignee ? cleaned() : setChoosing(true))}>
+          <Check size={22} /> Mark cleaned
+        </button>
+      )}
     </>
   )
 }
@@ -198,7 +218,7 @@ function RequestCard({ task, cleaners, busy, run }: { task: Task; cleaners: Clea
             {cleaners.map((c) => <option key={c.name} value={c.name}>{c.name}, {cleanerLabel(c)}</option>)}
           </select>
         </label>
-        <button className="secondary" disabled={busy} onClick={() => run(() => api.complete(task.id), 'Request done')}>
+        <button className="secondary" disabled={busy} onClick={() => run(() => api.complete(task.id, { actor: 'Manager' }), 'Request done')}>
           Mark done
         </button>
       </div>
@@ -206,7 +226,11 @@ function RequestCard({ task, cleaners, busy, run }: { task: Task; cleaners: Clea
   )
 }
 
+const SEND_BACK = ['Bathroom', 'Bed', 'Floor', 'Smell']
+
 function Ready({ room, busy, run }: { room: Room; busy: boolean; run: Run }) {
+  const [sending, setSending] = useState(false)
+  const [reason, setReason] = useState('')
   return (
     <>
       <div className="divided stack-4">
@@ -216,7 +240,62 @@ function Ready({ room, busy, run }: { room: Room; busy: boolean; run: Run }) {
       <button className="primary" disabled={busy} onClick={() => run(() => api.checkIn(room.number), `Room ${room.number} checked in`, true)}>
         Check in guest
       </button>
+      {sending ? (
+        <form
+          className="divided stack-12"
+          onSubmit={(e) => {
+            e.preventDefault()
+            run(() => api.sendBack(room.number, reason),
+              `Room ${room.number} sent back${room.cleaned_by ? ` to ${room.cleaned_by}` : ''}`, true)
+          }}
+        >
+          <h3 className="label">Send back to cleaning</h3>
+          <label className="stack-6">
+            <span className="label">What needs another look?</span>
+            <input className="input" maxLength={80} value={reason} placeholder="Bathroom" onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <div className="row-wrap">
+            {SEND_BACK.map((p) => (
+              <button key={p} type="button" className="toggle" aria-pressed={reason === p} onClick={() => setReason(p)}>{p}</button>
+            ))}
+          </div>
+          <div className="two-up">
+            <button className="primary" disabled={busy}>Send back</button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setSending(false)}>Cancel</button>
+          </div>
+        </form>
+      ) : (
+        <button className="secondary" disabled={busy} onClick={() => setSending(true)}>Send back to cleaning</button>
+      )}
     </>
+  )
+}
+
+/** Who did what to this room, newest first. Loaded when opened, and again after each change. */
+function History({ number, changed }: { number: string; changed: string }) {
+  const [open, setOpen] = useState(false)
+  const [lines, setLines] = useState<Activity[] | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    api.history(number).then((h) => { setLines(h); setFailed(false) }).catch(() => setFailed(true))
+  }, [open, number, changed])
+
+  return (
+    <details className="divided history" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary>History</summary>
+      {failed && <p className="muted small">Couldn't load the history.</p>}
+      {!failed && open && !lines && <p className="muted small" aria-busy="true">Loading…</p>}
+      {lines && lines.length === 0 && <p className="muted small">Nothing recorded yet</p>}
+      {lines && lines.length > 0 && (
+        <ol className="history-list">
+          {lines.map((a, i) => (
+            <li key={i}><span className="muted">{when(a.at)}</span> {historyLine(a)}</li>
+          ))}
+        </ol>
+      )}
+    </details>
   )
 }
 

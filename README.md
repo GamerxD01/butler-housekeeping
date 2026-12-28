@@ -6,7 +6,8 @@ that turns a guest's message into tasks and notes.
 - **Welcome aboard** (`/`, first visit): tap Manager or a cleaner's name. The phone remembers it;
   "Switch" at the top changes it. There is no password, because the brief asks for a link anyone can use.
 - **Manager's board**: search, summary counts, a floor grid of every room, filtered lists and a Needs attention tab.
-  Tap a room to assign a cleaner, mark it priority, mark it cleaned, or check a guest out or in.
+  Tap a room to assign a cleaner, mark it priority, mark it cleaned, send it back to cleaning, see its history, or check
+  a guest out or in. A **Staff** tab shows each cleaner's day and who has gone home.
 - **Cleaner's view**: their queue in the order to do it (priority jobs on top, with a countdown), one big button
   each, and a Needs attention tab with urgent rooms on their floor they can take. Finishing the last job brings
   the next one straight away, from any floor, with a notice ("Room 912 is yours now: overdue.").
@@ -115,7 +116,7 @@ when the server starts it lists the models the key can use, sends one test messa
 and uses the fastest that answers correctly, moving to the next if one is retired. Set `NVIDIA_MODEL` to pin a model instead.
 
 ```bash
-cd backend && pytest              # 65 tests
+cd backend && pytest              # 76 tests
 python -m app.seed --reset        # drop the tables and start again with the 500 demo rooms
 ```
 
@@ -135,13 +136,17 @@ when the seed runs, and the manager's "Reset demo" link puts the rooms back.
 | POST | `/api/cleaners/{name}/next` | A cleaner with nothing left gets the most urgent waiting job. Returns their queue. |
 | GET | `/api/cleaners/{name}/notices` | Messages on the cleaner's phone they haven't dismissed. |
 | POST | `/api/notices/{id}/seen` | Dismiss a message. |
+| POST | `/api/rooms/{number}/send-back` | A ready room failed inspection (`{"reason": "bathroom"}`): dirty again, back to whoever cleaned it. |
+| GET | `/api/rooms/{number}/history` | Who did what to the room, newest first. |
+| POST | `/api/cleaners/{name}/off-shift` | Gone for the day: their open jobs go back to the pool. `/on-shift` undoes it. |
+| GET | `/api/staff/today` | Each cleaner today: on shift, open jobs, done, average minutes, finished late. |
 | GET | `/api/rooms/{number}` | One room. |
 | POST | `/api/rooms/{number}/check-out` | Occupied → dirty, adds a cleaning task. |
 | POST | `/api/rooms/{number}/check-in` | Ready → occupied. |
 | POST | `/api/rooms/{number}/requests` | A guest's message. Saved, then read by the AI. |
 | PATCH | `/api/tasks/{id}` | Assign a cleaner (`{"assignee": "Asha"}` or `null`). |
 | POST | `/api/tasks/{id}/take` | A cleaner takes free work (`{"cleaner": "Asha"}`). Refused if someone has it. |
-| POST | `/api/tasks/{id}/complete` | Mark done. A cleaning task makes the room ready. A cleaner's last job brings the next one. |
+| POST | `/api/tasks/{id}/complete` | Mark done (`{"by": "Asha"}` if nobody was assigned). A cleaning task makes the room ready. A cleaner's last job brings the next one. |
 | GET | `/api/requests?status=needs_review` | Requests a person must read. |
 | POST | `/api/requests/{id}/retry` | Ask the AI again (only if nothing was added yet). |
 | POST | `/api/requests/{id}/add-task` | Staff turn it into a task in their own words. |
@@ -168,7 +173,7 @@ curl -X POST localhost:8000/api/events -H "Content-Type: application/json" -d '[
 
 ```
 backend/app/
-  models.py        5 tables: Room, Task, GuestRequest, BookingEvent, Notice (indexes on every filtered column)
+  models.py        7 tables: Room, Task, GuestRequest, BookingEvent, Notice, Activity, OffDuty (indexes on filtered columns)
   housekeeping.py  the rules: check out/in, complete, booking updates, guest requests,
                    needs_attention, urgency, cleaner_queue, suggest_cleaner, filters
   ai.py            the NVIDIA call, its JSON shape and its failure messages
@@ -183,6 +188,7 @@ frontend/src/
   FloorGrid.tsx    every room as a coloured square, one row per floor
   RoomList.tsx     filtered, paged room list
   AttentionList.tsx the manager's Needs attention tab
+  StaffPage.tsx    the Staff tab: each cleaner today, Gone for the day / Back on shift
   RoomSheet.tsx    the sheet for one room and its actions
   ReviewPage.tsx   requests to check
   GuestPage.tsx    the guest's page
@@ -235,6 +241,21 @@ Ravi should get one of them. `refill()` runs when a cleaner finishes their last 
 Both cleaners get a notice on their phone ("Room 301 is yours now, moved from Meena: overdue." and "Room 301 moved
 to Ravi so it gets done in time."). The manager can still reassign anything. Next step: a "started" button on each
 job, so the app knows for sure which rooms haven't been started instead of protecting only the first one.
+
+**"What if everyone ignores it?"** Warnings can't be dismissed; a room leaves Needs attention only when it is fixed.
+Ignoring it escalates it:
+- 15 minutes overdue: the room gets "Escalated" and goes to the top section of the manager's list, with a one-tap
+  "Move to <someone else>" (the suggestion skips whoever holds it and anyone gone for the day).
+- 30 minutes overdue: a cleaner who runs out of work takes it even from the person holding it.
+
+**A record of who did what.** Every action is written to an `Activity` table: check-out and check-in (by the board or
+the booking system), assigned, taken, moved, cleaned (and how late), sent back, released. Each room shows its history,
+and the Staff tab adds up today per cleaner: jobs done, average minutes from getting a room to finishing it, and
+how many were finished after their deadline. Marking a room cleaned always records who cleaned it.
+
+**When things go wrong on the floor.** A supervisor can send a ready room back to cleaning ("bathroom"): it goes to
+whoever cleaned it, with a message. A cleaner who goes home sick is marked "Gone for the day": their rooms go back to
+the pool, they get no new work, and they are back on shift by themselves the next day.
 
 **Bug fixed on the way:** a booking "checkin" event on a dirty room left its cleaning task open. Check-in now
 closes it (the booking system is the source of truth; the next check-out creates a new task).

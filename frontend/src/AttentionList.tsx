@@ -102,6 +102,7 @@ function Row({ room, busy, onAssign, onOpen }: RowProps) {
   const due = room.deadline ? countdown(room.deadline) : null
   const free = freeTask(room)
   const people = assignees(room)
+  const held = room.open_tasks.find((t) => t.kind !== 'note' && t.assignee)
   const asked = requests(room).map((t) => t.title)
   return (
     <li className="attention-row">
@@ -123,6 +124,11 @@ function Row({ room, busy, onAssign, onOpen }: RowProps) {
         {free && room.suggested_cleaner && (
           <button className="primary small-button" disabled={busy} onClick={() => onAssign(free.id, room.suggested_cleaner!)}>
             Assign {room.suggested_cleaner}
+          </button>
+        )}
+        {!free && held && room.reasons.includes('escalated') && room.suggested_cleaner && (
+          <button className="primary small-button" disabled={busy} onClick={() => onAssign(held.id, room.suggested_cleaner!)}>
+            Move to {room.suggested_cleaner}
           </button>
         )}
         {room.priority === 'normal' && room.status === 'dirty' && (

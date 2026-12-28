@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError, type Cleaner, type Overview, type RoomFilters } from './api'
 import AttentionList from './AttentionList'
 import FloorGrid from './FloorGrid'
+import StaffPage from './StaffPage'
 import { parseSearch, today } from './format'
 import ReviewPage from './ReviewPage'
 import RoomList from './RoomList'
 import RoomSheet from './RoomSheet'
 
-type Tab = 'board' | 'attention' | 'review'
+type Tab = 'board' | 'attention' | 'review' | 'staff'
 const REFRESH_MS = 15_000
 
 /** The manager's screen for a large hotel: the big picture first, then lists filtered on the server. */
@@ -153,6 +154,7 @@ export default function Manager({ onSwitch }: { onSwitch: () => void }) {
         <button aria-pressed={tab === 'review'} onClick={() => setTab('review')}>
           Requests to check {s?.to_check ? <span className="badge">{s.to_check}</span> : null}
         </button>
+        <button aria-pressed={tab === 'staff'} onClick={() => setTab('staff')}>Staff</button>
       </nav>
 
       {tab === 'board' && (
@@ -194,6 +196,8 @@ export default function Manager({ onSwitch }: { onSwitch: () => void }) {
             onOpen={(number, priority) => setSheet({ number, priority })} onChanged={changed} />
         </div>
       )}
+
+      {tab === 'staff' && <StaffPage version={version} onChanged={changed} />}
 
       {sheet && (
         <RoomSheet

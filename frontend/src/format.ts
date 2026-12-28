@@ -1,4 +1,4 @@
-import type { Room, Task } from './api'
+import type { Activity, Room, Task } from './api'
 
 // Times are shown in the hotel's time zone (from /api/config), so "ready by 12:00" means the same thing to everyone.
 let zone: string | undefined
@@ -50,6 +50,7 @@ export function countdown(deadline: string): { text: string; late: boolean } {
 
 /** Short labels for the reasons from needs_attention() in housekeeping.py. */
 export const REASONS: Record<string, string> = {
+  escalated: 'Escalated',
   overdue: 'Overdue',
   at_risk: 'At risk',
   priority: 'Priority',
@@ -107,6 +108,7 @@ export function hotelClock(date: Date): string {
 /** Needs attention is shown in sections, most urgent first. A room goes in the first section it qualifies for,
  *  so it appears once, and rooms inside a section are in room-number order. */
 const SECTIONS: [string, string][] = [
+  ['escalated', 'Escalated: overdue 15+ min'],
   ['overdue', 'Overdue'],
   ['at_risk', 'At risk, under 45 min'],
   ['arriving_not_ready', 'Guest arriving, not ready'],
@@ -139,4 +141,26 @@ export function matchesSearch(room: Room, text: string): boolean {
   if (!s.q) return true
   const words = [room.guest_name, room.priority_reason, ...assignees(room), ...room.open_tasks.map((t) => t.title)]
   return words.some((w) => w?.toLowerCase().includes(s.q!))
+}
+
+/** A line of a room's history, e.g. "Moved to Ravi automatically, from Meena". */
+export function historyLine(a: Activity): string {
+  const who = a.cleaner ?? ''
+  const viaBooking = a.actor === 'Booking system' ? ' (booking system)' : ''
+  switch (a.action) {
+    case 'checked_out': return `Checked out${viaBooking}`
+    case 'checked_in': return `Checked in${a.note ? `: ${a.note}` : ''}${viaBooking}`
+    case 'assigned': return `Given to ${who}${a.note ? `, ${a.note}` : ''}`
+    case 'unassigned': return `Taken off ${who}`
+    case 'taken': return `${who} took it`
+    case 'given': return `Given to ${who} automatically`
+    case 'moved': return `Moved to ${who} automatically${a.note ? `, ${a.note}` : ''}`
+    case 'cleaned':
+      return `Cleaned by ${who}${a.actor && a.actor !== who ? ` (marked by ${a.actor})` : ''}${a.note ? `, ${a.note}` : ''}`
+    case 'done': return `${a.note ?? 'Request'}: done by ${who || a.actor}`
+    case 'sent_back': return `Sent back to cleaning${a.note ? `: ${a.note}` : ''}${who ? `, to ${who}` : ''}`
+    case 'released': return `Back in the pool: ${who} went home`
+    case 'priority': return `Priority: ${a.note}`
+    default: return a.action
+  }
 }

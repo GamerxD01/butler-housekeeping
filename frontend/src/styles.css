@@ -422,3 +422,16 @@ button.tile { cursor: pointer; }
   padding: 12px 14px; font-size: 16px; line-height: 1.4;
 }
 .notice button { flex: none; }
+
+/* ---------- escalation, history, staff ---------- */
+.why.escalated { color: #fff; background: #6e1d0c; }
+.history summary { font-weight: 700; color: var(--ink); }
+.history-list { margin: 8px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 15px; line-height: 1.4; }
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.staff-table { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.staff-table th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 700; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.staff-table td { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+.staff-table tr:last-child td { border-bottom: 0; }
+.staff-table td:last-child { text-align: right; }
+.staff-table tr.off-duty td { color: var(--muted); }
+.late-count { color: var(--error); font-weight: 700; }

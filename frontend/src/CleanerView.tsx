@@ -16,10 +16,13 @@ export default function CleanerView({ name, onSwitch }: { name: string; onSwitch
   const [toast, setToast] = useState<string | null>(null)
   const [notices, setNotices] = useState<Notice[]>([])
   const [asking, setAsking] = useState(false)
+  const [onDuty, setOnDuty] = useState(true)
 
   const load = useCallback(async () => {
     try {
-      const [jobs, urgent, news] = await Promise.all([api.queue(name), api.attention({ cleaner: name }), api.notices(name)])
+      const [jobs, urgent, news, team] = await Promise.all([
+        api.queue(name), api.attention({ cleaner: name }), api.notices(name), api.cleaners()])
+      setOnDuty(team.find((c) => c.name === name)?.on_duty ?? true)
       setQueue(jobs)
       setAttention(urgent)
       setNotices(news)
@@ -78,7 +81,7 @@ export default function CleanerView({ name, onSwitch }: { name: string; onSwitch
   }
 
   const done = (task: Task, room: Room) =>
-    run(task.id, () => api.complete(task.id), task.kind === 'cleaning' ? `Room ${room.number} is ready` : 'Done')
+    run(task.id, () => api.complete(task.id, { actor: name }), task.kind === 'cleaning' ? `Room ${room.number} is ready` : 'Done')
 
   return (
     <div className="page narrow">
@@ -90,6 +93,12 @@ export default function CleanerView({ name, onSwitch }: { name: string; onSwitch
         <button className="link" onClick={onSwitch}>Switch</button>
       </header>
 
+      {!onDuty && (
+        <div className="notice" role="status">
+          <span>You're marked as gone for the day, so no new rooms come to you.</span>
+          <button className="secondary small-button" onClick={() => api.onShift(name).then(load).catch(() => null)}>I'm back</button>
+        </div>
+      )}
       {notices.map((n) => (
         <div key={n.id} className="notice" role="status">
           <span>{n.text}</span>

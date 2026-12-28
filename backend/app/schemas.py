@@ -68,6 +68,12 @@ class CleanerOut(BaseModel):
     open_jobs: int
 
 
+class NoticeOut(BaseModel):
+    id: int
+    text: str
+    created_at: datetime
+
+
 class QueueItem(BaseModel):
     task: TaskOut
     room: RoomOut

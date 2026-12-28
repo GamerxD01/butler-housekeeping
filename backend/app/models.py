@@ -1,10 +1,11 @@
-"""Database tables. Four of them, kept deliberately small.
+"""Database tables. Five of them, kept deliberately small.
 
 Room          one row per hotel room; `status` is what the board groups by, `priority` and
               `ready_by` mark a promise to the next guest.
 Task          work or a note attached to a room (cleaning, a guest request, a guest note).
 GuestRequest  the guest's exact words, stored before any AI runs, so nothing is lost.
 BookingEvent  every booking update we have seen, used to ignore repeats and late arrivals.
+Notice        a message on a cleaner's phone, e.g. "Room 305 is yours now: overdue".
 """
 
 from datetime import date, datetime, timezone
@@ -99,3 +100,11 @@ class BookingEvent(SQLModel, table=True):
     occurred_at: datetime
     result: str
     received_at: datetime = Field(default_factory=utcnow)
+
+
+class Notice(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    cleaner: str = Field(index=True)
+    text: str
+    seen: bool = Field(default=False, index=True)
+    created_at: datetime = Field(default_factory=utcnow)

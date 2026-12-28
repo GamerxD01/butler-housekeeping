@@ -21,7 +21,7 @@ from sqlmodel import Session, SQLModel, delete, select
 from app.db import engine
 from app.housekeeping import CLEANERS
 from app.models import (
-    BookingEvent, GuestRequest, Priority, RequestStatus, Room, RoomStatus, Task, TaskKind, TaskSource, utcnow,
+    BookingEvent, GuestRequest, Notice, Priority, RequestStatus, Room, RoomStatus, Task, TaskKind, TaskSource, utcnow,
 )
 
 FLOORS = range(1, 11)
@@ -127,7 +127,7 @@ def seed(session: Session) -> None:
 
 def reset(session: Session) -> None:
     """Delete everything and seed again. Used by `--reset` and the manager's "Reset demo" button."""
-    for table in (Task, GuestRequest, BookingEvent, Room):
+    for table in (Notice, Task, GuestRequest, BookingEvent, Room):
         session.exec(delete(table))
     session.commit()
     seed(session)

@@ -7,7 +7,7 @@ from app import housekeeping as hk
 from app.db import get_session
 from app.models import Priority, Room
 from app.routes.rooms import rooms_out
-from app.schemas import CleanerOut, Config, FloorRow, Overview, QueueItem, RoomOut, Tile
+from app.schemas import CleanerOut, Config, FloorRow, NoticeOut, Overview, QueueItem, RoomOut, Tile
 from app.seed import reset
 
 router = APIRouter(prefix="/api", tags=["board"])
@@ -50,13 +50,38 @@ def list_cleaners(session: Session = Depends(get_session)):
     return [CleanerOut(name=name, floor=floor, open_jobs=load[name][0]) for name, floor in hk.CLEANERS.items()]
 
 
-@router.get("/cleaners/{name}/queue", response_model=list[QueueItem])
-def cleaner_queue(name: str, session: Session = Depends(get_session)):
-    """A cleaner's jobs in the order to do them: priority first, then ready-by, then oldest."""
+def queue_out(session: Session, name: str) -> list[QueueItem]:
     queue = hk.cleaner_queue(session, name, hk.now())
     rooms = {r.number: r for r in rooms_out(session, list({room.number: room for _, room in queue}.values()))}
     return [QueueItem(task=next(t for t in rooms[room.number].open_tasks if t.id == task.id), room=rooms[room.number])
             for task, room in queue]
+
+
+@router.get("/cleaners/{name}/queue", response_model=list[QueueItem])
+def cleaner_queue(name: str, session: Session = Depends(get_session)):
+    """A cleaner's jobs in the order to do them: priority first, then ready-by, then oldest."""
+    return queue_out(session, name)
+
+
+@router.post("/cleaners/{name}/next", response_model=list[QueueItem])
+def next_job(name: str, session: Session = Depends(get_session)):
+    """A cleaner with nothing left asks for work: they get the most urgent waiting job (see hk.refill).
+    Returns their queue, which stays empty if nothing is waiting."""
+    hk.refill(session, name, hk.now())
+    session.commit()
+    return queue_out(session, name)
+
+
+@router.get("/cleaners/{name}/notices", response_model=list[NoticeOut])
+def notices(name: str, session: Session = Depends(get_session)):
+    """Messages the cleaner hasn't dismissed yet, newest first."""
+    return [NoticeOut(id=n.id, text=n.text, created_at=hk.to_utc(n.created_at)) for n in hk.unseen_notices(session, name)]
+
+
+@router.post("/notices/{notice_id}/seen", status_code=204)
+def notice_seen(notice_id: int, session: Session = Depends(get_session)):
+    hk.mark_seen(session, notice_id)
+    session.commit()
 
 
 @router.get("/config", response_model=Config)

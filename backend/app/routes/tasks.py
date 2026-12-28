@@ -29,8 +29,12 @@ def take_task(task_id: int, body: TakeTask, session: Session = Depends(get_sessi
 
 @router.post("/{task_id}/complete", response_model=RoomOut)
 def complete_task(task_id: int, session: Session = Depends(get_session)):
-    """Mark a task done. Completing a cleaning task makes the room ready."""
+    """Mark a task done. Completing a cleaning task makes the room ready.
+    If that was the cleaner's last job, they are given the next one straight away (see hk.refill)."""
     task = hk.get_task(session, task_id)
-    hk.complete_task(session, task, hk.now())
+    now = hk.now()
+    hk.complete_task(session, task, now)
+    if task.assignee:
+        hk.refill(session, task.assignee, now)
     session.commit()
     return rooms_out(session, [hk.get_room(session, task.room_number)])[0]

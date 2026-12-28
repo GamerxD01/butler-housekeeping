@@ -7,6 +7,7 @@ At 500+ rooms nobody can scroll to find what matters, so this file also decides:
   urgency()          the order that list is shown in
   cleaner_queue()    a cleaner's jobs: priority first, then ready-by, then oldest
   suggest_cleaner()  who should take a room: same floor first, then the least busy
+  refill()           a cleaner who runs out of work gets the next job, from any floor, and is told
 """
 
 import os
@@ -23,6 +24,7 @@ from app import ai
 from app.models import (
     BookingEvent,
     GuestRequest,
+    Notice,
     Priority,
     RequestStatus,
     Room,
@@ -315,6 +317,83 @@ def cleaner_queue(session: Session, name: str, now: datetime) -> list[tuple[Task
     rows = list(session.exec(query))
     return sorted(rows, key=lambda row: (PRIORITY_RANK[row[1].priority], deadline(row[1], now) or NEVER,
                                          to_utc(row[0].created_at)))
+
+
+# ---------- keeping everyone busy ----------
+
+# What a notice says about why a room was given to someone.
+WHY = {"overdue": "overdue", "at_risk": "under 45 minutes left", "priority": "a priority room",
+       "arriving_not_ready": "a guest is arriving", "unassigned": "nobody had it",
+       "dirty_too_long": "dirty for over 2 hours", "open_request": "a guest is waiting"}
+
+
+def find_next_job(session: Session, name: str, now: datetime) -> tuple[Task, str | None, Attention] | None:
+    """The job a cleaner with nothing left should do next, and who it moves from (None = nobody had it).
+
+    1. Urgent work nobody has: overdue first, then the nearest floor.
+    2. Else urgent work a busy colleague hasn't reached: never their first job, which they may be doing now.
+    3. Else any work nobody has, nearest floor first.
+    """
+    home = get_cleaner_floor(name)
+    items = attention_list(session, now)  # most urgent first
+    rank = {a.room.number: i for i, a in enumerate(items)}
+    near = lambda a: 0 if home is None else abs(a.room.floor - home)  # noqa: E731
+    urgent = lambda a: bool(URGENT & set(a.reasons))  # noqa: E731
+    work = [(t, a) for a in items for t in a.tasks if t.kind != TaskKind.note]
+    free = [(t, a) for t, a in work if t.assignee is None]
+
+    urgent_free = [(t, a) for t, a in free if urgent(a)]
+    if urgent_free:
+        task, a = min(urgent_free, key=lambda p: ("overdue" not in p[1].reasons, near(p[1]), rank[p[1].room.number]))
+        return task, None, a
+
+    first_job: dict[str, int | None] = {}
+    for task, a in work:
+        owner = task.assignee
+        if owner is None or owner == name or owner not in CLEANERS or not urgent(a):
+            continue
+        if owner not in first_job:
+            queue = cleaner_queue(session, owner, now)
+            first_job[owner] = queue[0][0].id if queue else None
+        if task.id != first_job[owner]:
+            return task, owner, a
+
+    if free:
+        task, a = min(free, key=lambda p: (near(p[1]), rank[p[1].room.number]))
+        return task, None, a
+    return None
+
+
+def refill(session: Session, name: str, now: datetime) -> Task | None:
+    """If a cleaner has nothing left, give them the next job and leave a notice for everyone involved.
+    Returns the job, or None if they still have work or nothing is waiting."""
+    if name not in CLEANERS or cleaner_queue(session, name, now):
+        return None
+    found = find_next_job(session, name, now)
+    if found is None:
+        return None
+    task, previous, item = found
+    task.assignee = name
+    why = WHY.get(item.reasons[0], "it needs doing") if item.reasons else "it needs doing"
+    moved = f", moved from {previous}" if previous else ""
+    session.add(Notice(cleaner=name, text=f"Room {task.room_number} is yours now{moved}: {why}.", created_at=now))
+    if previous:
+        session.add(Notice(cleaner=previous, text=f"Room {task.room_number} moved to {name} so it gets done in time.",
+                           created_at=now))
+    return task
+
+
+def unseen_notices(session: Session, name: str) -> list[Notice]:
+    get_cleaner_floor(name)
+    query = select(Notice).where(Notice.cleaner == name, Notice.seen.is_(False)).order_by(Notice.created_at.desc())
+    return list(session.exec(query))
+
+
+def mark_seen(session: Session, notice_id: int) -> None:
+    notice = session.get(Notice, notice_id)
+    if notice is None:
+        raise HTTPException(404, f"Notice {notice_id} not found.")
+    notice.seen = True
 
 
 # ---------- search and filters ----------

@@ -1,44 +1,10 @@
 """Nobody sits idle: a cleaner who runs out of work is given the next job, from any floor, and told about it."""
 
-from datetime import timedelta
-
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, SQLModel, create_engine, select
+from sqlmodel import Session, select
 
 from app import housekeeping as hk
-from app.db import get_session
-from app.main import app
-from app.models import Notice, Priority, Room, RoomStatus, Task, TaskKind
-
-NOW = hk.now()
-
-
-@pytest.fixture
-def hotel():
-    """A small hotel with no rooms yet; each test adds the rooms it needs."""
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(engine)
-    return engine
-
-
-def dirty(session, number, assignee=None, priority=Priority.normal, due_in=None):
-    """A dirty room with its cleaning task. `due_in` minutes from now sets a ready-by time (negative = overdue)."""
-    ready_by = NOW + timedelta(minutes=due_in) if due_in is not None else None
-    session.add(Room(number=number, floor=int(number) // 100, status=RoomStatus.dirty, status_changed_at=NOW,
-                     priority=priority, ready_by=ready_by))
-    session.add(Task(room_number=number, kind=TaskKind.cleaning, title="Clean the room", assignee=assignee,
-                     created_at=NOW))
-    session.commit()
-
-
-def owner(session, number):
-    return session.exec(select(Task).where(Task.room_number == number)).one().assignee
-
-
-def notices(session, name):
-    return [n.text for n in session.exec(select(Notice).where(Notice.cleaner == name))]
+from app.models import Priority, Task
+from tests.small_hotel import NOW, dirty, notices, owner
 
 
 def test_a_free_cleaner_gets_urgent_work_nobody_has_on_the_nearest_floor(hotel):
@@ -104,40 +70,29 @@ def test_nothing_changes_while_the_cleaner_still_has_work(hotel):
         assert owner(session, "305") is None
 
 
-@pytest.fixture
-def client(hotel):
-    def session_override():
-        with Session(hotel) as session:
-            yield session
-
-    app.dependency_overrides[get_session] = session_override
-    yield TestClient(app)
-    app.dependency_overrides.clear()
-
-
-def test_finishing_your_last_job_gives_you_the_next_one_and_a_notice(hotel, client):
+def test_finishing_your_last_job_gives_you_the_next_one_and_a_notice(hotel, small_client):
     with Session(hotel) as session:
         dirty(session, "201", assignee="Ravi")
         dirty(session, "305", priority=Priority.high, due_in=-10)
         last_job = session.exec(select(Task).where(Task.room_number == "201")).one().id
 
-    client.post(f"/api/tasks/{last_job}/complete")
+    small_client.post(f"/api/tasks/{last_job}/complete")
 
-    queue = client.get("/api/cleaners/Ravi/queue").json()
+    queue = small_client.get("/api/cleaners/Ravi/queue").json()
     assert [item["room"]["number"] for item in queue] == ["305"]
-    shown = client.get("/api/cleaners/Ravi/notices").json()
+    shown = small_client.get("/api/cleaners/Ravi/notices").json()
     assert [n["text"] for n in shown] == ["Room 305 is yours now: overdue."]
 
-    client.post(f"/api/notices/{shown[0]['id']}/seen")
-    assert client.get("/api/cleaners/Ravi/notices").json() == []
+    small_client.post(f"/api/notices/{shown[0]['id']}/seen")
+    assert small_client.get("/api/cleaners/Ravi/notices").json() == []
 
 
-def test_a_cleaner_with_an_empty_queue_can_ask_for_the_next_job(hotel, client):
+def test_a_cleaner_with_an_empty_queue_can_ask_for_the_next_job(hotel, small_client):
     with Session(hotel) as session:
         dirty(session, "210")
 
-    queue = client.post("/api/cleaners/Ravi/next").json()
+    queue = small_client.post("/api/cleaners/Ravi/next").json()
 
     assert [item["room"]["number"] for item in queue] == ["210"]
-    assert client.post("/api/cleaners/Ravi/next").json()[0]["room"]["number"] == "210"  # asking again changes nothing
-    assert client.post("/api/cleaners/Nobody/next").status_code == 404
+    assert small_client.post("/api/cleaners/Ravi/next").json()[0]["room"]["number"] == "210"  # asking again changes nothing
+    assert small_client.post("/api/cleaners/Nobody/next").status_code == 404

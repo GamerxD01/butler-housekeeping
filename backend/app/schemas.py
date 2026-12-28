@@ -66,6 +66,34 @@ class CleanerOut(BaseModel):
     name: str
     floor: int | None  # home floor; null = covers any floor
     open_jobs: int
+    on_duty: bool = True
+
+
+class CompleteTask(BaseModel):
+    by: str | None = Field(None, description="Who cleaned it, when nobody was assigned")
+    actor: str | None = Field(None, description="Who pressed the button, for the room's history")
+
+
+class SendBack(BaseModel):
+    reason: str | None = Field(None, max_length=80)
+
+
+class ActivityOut(BaseModel):
+    at: datetime
+    action: str
+    actor: str | None
+    cleaner: str | None
+    note: str | None
+
+
+class StaffToday(BaseModel):
+    name: str
+    floor: int | None
+    on_duty: bool
+    open_jobs: int
+    done: int
+    late: int
+    avg_minutes: int | None
 
 
 class NoticeOut(BaseModel):

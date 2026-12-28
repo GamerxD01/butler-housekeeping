@@ -4,7 +4,9 @@ from sqlmodel import Session, select
 from app import housekeeping as hk
 from app.db import get_session
 from app.models import GuestRequest, Room, RoomStatus, Task, TaskKind
-from app.schemas import CheckIn, GuestRequestOut, NewGuestRequest, RoomOut, RoomPage, SetPriority, TaskOut
+from app.schemas import (
+    ActivityOut, CheckIn, GuestRequestOut, NewGuestRequest, RoomOut, RoomPage, SendBack, SetPriority, TaskOut,
+)
 
 router = APIRouter(prefix="/api/rooms", tags=["rooms"])
 
@@ -24,17 +26,27 @@ def rooms_out(session: Session, rooms: list[Room]) -> list[RoomOut]:
     to_check = hk.rooms_to_check(session)
     # Cleaning and guest requests both need a person; notes don't.
     is_free = lambda t: t.kind != TaskKind.note and t.assignee is None  # noqa: E731
-    load = hk.workload(session) if any(is_free(t) for ts in tasks.values() for t in ts) else {}
+    reasons = {room.number: hk.needs_attention(room, tasks[room.number], room.number in to_check, now) for room in rooms}
+    # A free job needs someone; an escalated job held too long may need someone else.
+    holder = lambda room: next((t.assignee for t in tasks[room.number] if t.kind != TaskKind.note and t.assignee), None)  # noqa: E731
+    wanted = [room for room in rooms if any(is_free(t) for t in tasks[room.number]) or
+              ("escalated" in reasons[room.number] and holder(room))]
+    load = hk.workload(session) if wanted else {}
+    off = hk.off_duty(session, now) if wanted else set()
     out = []
     for room in rooms:
         room_tasks = tasks[room.number]
-        free = any(is_free(t) for t in room_tasks)
+        suggested = None
+        if any(is_free(t) for t in room_tasks):
+            suggested = hk.suggest_cleaner(room, load, off)
+        elif room in wanted:
+            suggested = hk.suggest_cleaner(room, load, off | {holder(room)})
         out.append(RoomOut(
             **room.model_dump(),
             open_tasks=[task_out(t, requests) for t in room_tasks],
             deadline=hk.deadline(room, now),
-            reasons=hk.needs_attention(room, room_tasks, room.number in to_check, now),
-            suggested_cleaner=hk.suggest_cleaner(room, load) if free else None,
+            reasons=reasons[room.number],
+            suggested_cleaner=suggested,
         ))
     return out
 
@@ -76,7 +88,9 @@ def set_priority(number: str, body: SetPriority, session: Session = Depends(get_
     """Mark a room high or urgent, optionally with a ready-by time today (hotel time) and a reason.
     Its cleaning job then goes to the top of the cleaner's queue."""
     room = hk.get_room(session, number)
-    hk.set_priority(room, body.level, body.ready_by, body.reason, hk.now())
+    now = hk.now()
+    hk.set_priority(room, body.level, body.ready_by, body.reason, now)
+    hk.log(session, number, "priority", now, actor="Manager", note=hk.priority_text(room))
     session.commit()
     return rooms_out(session, [room])[0]
 
@@ -85,8 +99,25 @@ def set_priority(number: str, body: SetPriority, session: Session = Depends(get_
 def clear_priority(number: str, session: Session = Depends(get_session)):
     room = hk.get_room(session, number)
     hk.clear_priority(room)
+    hk.log(session, number, "priority", hk.now(), actor="Manager", note="Back to normal")
     session.commit()
     return rooms_out(session, [room])[0]
+
+
+@router.post("/{number}/send-back", response_model=RoomOut)
+def send_back(number: str, body: SendBack | None = None, session: Session = Depends(get_session)):
+    """A ready room failed inspection: back to dirty, and the cleaner who did it is asked to go back."""
+    room = hk.get_room(session, number)
+    hk.send_back(session, room, body.reason if body else None, hk.now())
+    session.commit()
+    return rooms_out(session, [room])[0]
+
+
+@router.get("/{number}/history", response_model=list[ActivityOut])
+def history(number: str, session: Session = Depends(get_session)):
+    """What happened to the room, newest first (the last 30 things)."""
+    return [ActivityOut(at=hk.to_utc(a.at), action=a.action, actor=a.actor, cleaner=a.cleaner, note=a.note)
+            for a in hk.history(session, number)]
 
 
 @router.post("/{number}/check-out", response_model=RoomOut)

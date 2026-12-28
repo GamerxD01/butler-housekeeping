@@ -21,7 +21,8 @@ from sqlmodel import Session, SQLModel, delete, select
 from app.db import engine
 from app.housekeeping import CLEANERS
 from app.models import (
-    BookingEvent, GuestRequest, Notice, Priority, RequestStatus, Room, RoomStatus, Task, TaskKind, TaskSource, utcnow,
+    Activity, BookingEvent, GuestRequest, Notice, OffDuty, Priority, RequestStatus, Room, RoomStatus, Task, TaskKind,
+    TaskSource, TaskStatus, utcnow,
 )
 
 FLOORS = range(1, 11)
@@ -122,12 +123,41 @@ def seed(session: Session) -> None:
     for room, text in zip(rng.sample(occupied, len(TO_CHECK)), TO_CHECK):
         session.add(GuestRequest(room_number=room.number, text=text, status=RequestStatus.needs_review,
                                  reason="Not clear what needs doing.", created_at=now - timedelta(minutes=15)))
+    _history(session, rooms, now)
     session.commit()
+
+
+def _history(session: Session, rooms: list[tuple[Room, str | None]], now: datetime) -> None:
+    """Some of today's history, so rooms show what happened and the staff report has numbers.
+    Its own random numbers, so the rooms above stay exactly the same."""
+    rng = random.Random(11)
+    cleaning = {t.room_number: t for t in session.exec(select(Task).where(Task.kind == TaskKind.cleaning))}
+    for room, cleaner in rooms:
+        if room.status == RoomStatus.dirty:
+            out = room.status_changed_at
+            session.add(Activity(at=out, room_number=room.number, action="checked_out", actor="Booking system"))
+            if cleaner:
+                session.add(Activity(at=out + timedelta(minutes=rng.randint(2, 8)), room_number=room.number,
+                                     task_id=cleaning[room.number].id, action="assigned", actor="Manager", cleaner=cleaner))
+        elif room.status == RoomStatus.ready and room.cleaned_by:
+            done = room.status_changed_at
+            took = timedelta(minutes=rng.randint(18, 55))
+            task = Task(room_number=room.number, kind=TaskKind.cleaning, title="Clean the room", status=TaskStatus.done,
+                        assignee=room.cleaned_by, created_at=done - took - timedelta(minutes=10), completed_at=done)
+            session.add(task)
+            session.flush()
+            session.add_all([
+                Activity(at=task.created_at, room_number=room.number, action="checked_out", actor="Booking system"),
+                Activity(at=done - took, room_number=room.number, task_id=task.id, action="assigned", actor="Manager",
+                         cleaner=room.cleaned_by),
+                Activity(at=done, room_number=room.number, task_id=task.id, action="cleaned", actor=room.cleaned_by,
+                         cleaner=room.cleaned_by),
+            ])
 
 
 def reset(session: Session) -> None:
     """Delete everything and seed again. Used by `--reset` and the manager's "Reset demo" button."""
-    for table in (Notice, Task, GuestRequest, BookingEvent, Room):
+    for table in (Activity, OffDuty, Notice, Task, GuestRequest, BookingEvent, Room):
         session.exec(delete(table))
     session.commit()
     seed(session)

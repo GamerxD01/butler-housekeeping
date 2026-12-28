@@ -7,7 +7,7 @@ from app import housekeeping as hk
 from app.db import get_session
 from app.models import Priority, Room
 from app.routes.rooms import rooms_out
-from app.schemas import CleanerOut, Config, FloorRow, NoticeOut, Overview, QueueItem, RoomOut, Tile
+from app.schemas import CleanerOut, Config, FloorRow, NoticeOut, Overview, QueueItem, RoomOut, StaffToday, Tile
 from app.seed import reset
 
 router = APIRouter(prefix="/api", tags=["board"])
@@ -46,8 +46,29 @@ def attention(
 
 @router.get("/cleaners", response_model=list[CleanerOut])
 def list_cleaners(session: Session = Depends(get_session)):
-    load = hk.workload(session)
-    return [CleanerOut(name=name, floor=floor, open_jobs=load[name][0]) for name, floor in hk.CLEANERS.items()]
+    load, off = hk.workload(session), hk.off_duty(session, hk.now())
+    return [CleanerOut(name=name, floor=floor, open_jobs=load[name][0], on_duty=name not in off)
+            for name, floor in hk.CLEANERS.items()]
+
+
+@router.post("/cleaners/{name}/off-shift")
+def off_shift(name: str, session: Session = Depends(get_session)) -> dict[str, int]:
+    """Gone for the day (sick, shift over): their open jobs go back to the pool and they get no new work."""
+    released = hk.send_home(session, name, hk.now())
+    session.commit()
+    return {"released": released}
+
+
+@router.post("/cleaners/{name}/on-shift", status_code=204)
+def on_shift(name: str, session: Session = Depends(get_session)):
+    hk.back_on_shift(session, name)
+    session.commit()
+
+
+@router.get("/staff/today", response_model=list[StaffToday])
+def staff_today(session: Session = Depends(get_session)):
+    """Each cleaner today: on shift, open jobs, done, average minutes from getting a room to finishing it, late."""
+    return hk.staff_today(session, hk.now())
 
 
 def queue_out(session: Session, name: str) -> list[QueueItem]:

@@ -1,4 +1,4 @@
-"""Database tables. Five of them, kept deliberately small.
+"""Database tables, kept deliberately small.
 
 Room          one row per hotel room; `status` is what the board groups by, `priority` and
               `ready_by` mark a promise to the next guest.
@@ -6,6 +6,8 @@ Task          work or a note attached to a room (cleaning, a guest request, a gu
 GuestRequest  the guest's exact words, stored before any AI runs, so nothing is lost.
 BookingEvent  every booking update we have seen, used to ignore repeats and late arrivals.
 Notice        a message on a cleaner's phone, e.g. "Room 305 is yours now: overdue".
+Activity      who did what to which room, and when: the room's history and the staff report.
+OffDuty       cleaners sent home for the day; they get no new work until they are back.
 """
 
 from datetime import date, datetime, timezone
@@ -108,3 +110,20 @@ class Notice(SQLModel, table=True):
     text: str
     seen: bool = Field(default=False, index=True)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class Activity(SQLModel, table=True):
+    """One line of history. `actor` did it; `cleaner` is who it concerns (e.g. who a room was given to)."""
+    id: int | None = Field(default=None, primary_key=True)
+    at: datetime = Field(default_factory=utcnow, index=True)
+    room_number: str = Field(index=True)
+    task_id: int | None = Field(default=None, index=True)
+    action: str  # checked_out, checked_in, assigned, unassigned, taken, given, moved, cleaned, done, sent_back, released, priority
+    actor: str | None = None
+    cleaner: str | None = Field(default=None, index=True)
+    note: str | None = None
+
+
+class OffDuty(SQLModel, table=True):
+    name: str = Field(primary_key=True)
+    since: datetime = Field(default_factory=utcnow)

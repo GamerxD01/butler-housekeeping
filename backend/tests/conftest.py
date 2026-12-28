@@ -37,6 +37,26 @@ def client(engine):
     app.dependency_overrides.clear()
 
 
+@pytest.fixture
+def hotel():
+    """An empty hotel; tests add the rooms they need with tests/small_hotel.py."""
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    SQLModel.metadata.create_all(engine)
+    return engine
+
+
+@pytest.fixture
+def small_client(hotel):
+    """The API on the small hotel."""
+    def session_override():
+        with Session(hotel) as session:
+            yield session
+
+    app.dependency_overrides[get_session] = session_override
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
 @pytest.fixture(autouse=True)
 def no_real_ai(monkeypatch):
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)

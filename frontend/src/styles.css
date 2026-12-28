@@ -414,3 +414,11 @@ button.tile { cursor: pointer; }
 .tile.dim { opacity: 0.12; }
 .grid-legend button { display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; background: none; border-radius: 8px; padding: 4px 8px; font: inherit; color: inherit; cursor: pointer; }
 .grid-legend button[aria-pressed='true'] { border-color: var(--ink); background: var(--surface); font-weight: 700; }
+
+/* A message for the cleaner, e.g. "Room 305 is yours now: overdue." */
+.notice {
+  display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  background: var(--occupied-bg); color: var(--occupied); border: 1px solid #c3d4ec; border-radius: 12px;
+  padding: 12px 14px; font-size: 16px; line-height: 1.4;
+}
+.notice button { flex: none; }

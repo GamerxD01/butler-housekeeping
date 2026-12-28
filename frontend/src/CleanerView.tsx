@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, ApiError, type QueueItem, type Room, type Task } from './api'
+import { api, ApiError, type Notice, type QueueItem, type Room, type Task } from './api'
 import { REASONS, countdown, freeTask, groupAttention, notes, today, when } from './format'
 import { Check } from './icons'
 
@@ -14,12 +14,15 @@ export default function CleanerView({ name, onSwitch }: { name: string; onSwitch
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<number | null>(null) // id of the task being changed
   const [toast, setToast] = useState<string | null>(null)
+  const [notices, setNotices] = useState<Notice[]>([])
+  const [asking, setAsking] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      const [jobs, urgent] = await Promise.all([api.queue(name), api.attention({ cleaner: name })])
+      const [jobs, urgent, news] = await Promise.all([api.queue(name), api.attention({ cleaner: name }), api.notices(name)])
       setQueue(jobs)
       setAttention(urgent)
+      setNotices(news)
       setError(null)
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
@@ -55,6 +58,25 @@ export default function CleanerView({ name, onSwitch }: { name: string; onSwitch
     }
   }
 
+  async function askForWork() {
+    setAsking(true)
+    try {
+      const jobs = await api.nextJob(name)
+      setQueue(jobs)
+      setToast(jobs.length ? `Room ${jobs[0].room.number} is yours` : 'Nothing is waiting right now')
+    } catch (e) {
+      setToast(e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
+    } finally {
+      setAsking(false)
+      load()
+    }
+  }
+
+  async function dismiss(id: number) {
+    setNotices((all) => all.filter((n) => n.id !== id))
+    await api.noticeSeen(id).catch(() => null)
+  }
+
   const done = (task: Task, room: Room) =>
     run(task.id, () => api.complete(task.id), task.kind === 'cleaning' ? `Room ${room.number} is ready` : 'Done')
 
@@ -67,6 +89,13 @@ export default function CleanerView({ name, onSwitch }: { name: string; onSwitch
         </div>
         <button className="link" onClick={onSwitch}>Switch</button>
       </header>
+
+      {notices.map((n) => (
+        <div key={n.id} className="notice" role="status">
+          <span>{n.text}</span>
+          <button className="secondary small-button" onClick={() => dismiss(n.id)}>Got it</button>
+        </div>
+      ))}
 
       <nav className="tabs" aria-label="Views">
         <button aria-pressed={tab === 'queue'} onClick={() => setTab('queue')}>
@@ -95,7 +124,10 @@ export default function CleanerView({ name, onSwitch }: { name: string; onSwitch
 
       {tab === 'queue' && queue && (
         queue.length === 0 ? (
-          <div className="panel empty"><span className="muted">Nothing assigned</span></div>
+          <div className="panel empty">
+            <span className="muted">Nothing assigned</span>
+            <button className="primary" disabled={asking} onClick={askForWork}>Get the next job</button>
+          </div>
         ) : (
           <ol className="queue">
             {queue.map(({ task, room }) => <Job key={task.id} task={task} room={room} busy={busy === task.id} onDone={() => done(task, room)} />)}

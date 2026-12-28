@@ -14,6 +14,8 @@ export type Task = {
   guest_text: string | null
 }
 
+export type Notice = { id: number; text: string; created_at: string }
+
 export type Room = {
   number: string
   floor: number
@@ -107,6 +109,9 @@ export const api = {
     call<Room[]>(`/api/attention${query(filters)}`),
   cleaners: () => call<Cleaner[]>('/api/cleaners'),
   queue: (name: string) => call<QueueItem[]>(`/api/cleaners/${encodeURIComponent(name)}/queue`),
+  nextJob: (name: string) => call<QueueItem[]>(`/api/cleaners/${encodeURIComponent(name)}/next`, { method: 'POST' }),
+  notices: (name: string) => call<Notice[]>(`/api/cleaners/${encodeURIComponent(name)}/notices`),
+  noticeSeen: (id: number) => call<void>(`/api/notices/${id}/seen`, { method: 'POST' }),
   checkOut: (number: string) => call<Room>(`/api/rooms/${number}/check-out`, { method: 'POST' }),
   checkIn: (number: string) => call<Room>(`/api/rooms/${number}/check-in`, { method: 'POST' }),
   setPriority: (number: string, level: Priority, readyBy: string | null, reason: string) =>

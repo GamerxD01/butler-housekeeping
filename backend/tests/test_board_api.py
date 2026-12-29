@@ -71,7 +71,7 @@ def test_the_manager_list_is_sorted_and_says_why(client):
     assert {rooms[0]["number"], rooms[1]["number"]} == {"507", "912"}
     assert all(r["reasons"] for r in rooms)
     room_912 = next(r for r in rooms if r["number"] == "912")
-    assert room_912["suggested_cleaner"] == "Divya"  # floor 9
+    assert room_912["suggested_cleaner"] == "Neha"  # Divya (floor 9) has 9 jobs, 6 above Joseph's 3: overloaded, so a floater
 
 
 def test_a_cleaner_list_has_only_their_work_and_free_urgent_work_on_their_floor(client):
@@ -100,7 +100,7 @@ def test_a_guest_request_nobody_has_gets_a_suggested_cleaner(client):
 
     assert "open_request" in room["reasons"]
     assert [t["title"] for t in room["open_tasks"] if t["kind"] == "request"] == ["Bring shampoo"]
-    assert room["suggested_cleaner"] == "Divya"  # floor 9 is her home floor
+    assert room["suggested_cleaner"] == "Neha"  # Divya, floor 9's cleaner, is overloaded (9 jobs vs 3)
 
 
 def test_the_manager_marks_a_room_priority_and_it_tops_the_cleaners_queue(client):

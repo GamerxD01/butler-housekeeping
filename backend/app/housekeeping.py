@@ -6,7 +6,7 @@ At 500+ rooms nobody can scroll to find what matters, so this file also decides:
   needs_attention()  why a room needs action now (one rule for managers and cleaners)
   urgency()          the order that list is shown in
   cleaner_queue()    a cleaner's jobs: priority first, then ready-by, then oldest
-  suggest_cleaner()  who should take a room: same floor first, then the least busy
+  suggest_cleaner()  who should take a room: nobody overloaded, then same floor, then the least busy
   refill()           a cleaner who runs out of work gets the next job, from any floor, and is told
   log()              every action is written to the Activity table: a room's history and the staff report
 """
@@ -52,6 +52,7 @@ CHECK_IN_TIME = time(14, 0)          # a guest arriving today expects the room b
 DIRTY_TOO_LONG = timedelta(hours=2)  # a dirty room nobody has finished after this long
 AT_RISK = timedelta(minutes=45)      # less than this left before a deadline
 ESCALATE_AFTER = timedelta(minutes=15)   # overdue this long: top of the manager's list, offered to someone else
+MAX_GAP = 3  # a cleaner this many jobs above the least busy one gets no new rooms (fairness)
 TAKE_BACK_AFTER = timedelta(minutes=30)  # overdue this long: a free cleaner may take it even from the one holding it
 PRIORITY_RANK = {Priority.urgent: 0, Priority.high: 1, Priority.normal: 2}
 URGENT = {"overdue", "at_risk", "priority", "arriving_not_ready"}
@@ -407,15 +408,23 @@ def workload(session: Session) -> dict[str, tuple[int, bool]]:
 
 
 def suggest_cleaner(room: Room, load: dict[str, tuple[int, bool]], skip: set[str] = frozenset()) -> str | None:
-    """Someone whose home floor this is, then a floater, then anyone; inside each group,
-    someone not already on a priority job, then the fewest open jobs. `skip`: off duty, or the current holder."""
+    """Fair first, then near. A cleaner with more than MAX_GAP jobs above the least busy one is
+    overloaded and only gets the room if everyone is. Among the rest: the floor's own cleaner, then a
+    floater, then the nearest floor; someone not on a priority job; then the fewest open jobs.
+    `skip`: off duty, or the current holder."""
+    choices = [name for name in CLEANERS if name not in skip]
+    if not choices:
+        return None
+    min_jobs = min(load[name][0] for name in choices)
+
     def key(name: str):
         home = CLEANERS[name]
-        group = 0 if home == room.floor else 1 if home is None else 2
         jobs, has_urgent = load[name]
-        return (group, has_urgent, jobs, name)
-    choices = [name for name in CLEANERS if name not in skip]
-    return min(choices, key=key) if choices else None
+        overloaded = jobs > min_jobs + MAX_GAP
+        group = 0 if home == room.floor else 1 if home is None else 2
+        distance = 0 if home is None else abs(home - room.floor)
+        return (overloaded, group, has_urgent, distance, jobs, name)
+    return min(choices, key=key)
 
 
 def cleaner_queue(session: Session, name: str, now: datetime) -> list[tuple[Task, Room]]:

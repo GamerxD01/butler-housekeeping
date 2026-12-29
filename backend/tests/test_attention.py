@@ -134,12 +134,36 @@ def test_queue_puts_the_earlier_ready_by_first_between_equal_priorities(session)
     assert order[:3] == ["302", sooner.number, later.number]  # urgent, then high by ready-by
 
 
-def test_suggestion_prefers_the_floors_own_cleaner_even_if_others_are_less_busy():
+def test_suggestion_prefers_the_floors_own_cleaner_if_only_a_little_busier():
     room = make_room("912", status_changed_at=utcnow())
     load = {name: (1, False) for name in hk.CLEANERS}
-    load["Divya"] = (6, False)
+    load["Divya"] = (4, False)  # 3 above the least busy: within MAX_GAP
 
     assert hk.suggest_cleaner(room, load) == "Divya"  # floor 9 is hers
+
+
+def test_an_overloaded_floor_cleaner_is_passed_over_for_a_free_one():
+    room = make_room("108", status_changed_at=utcnow())  # floor 1 is Asha's
+    load = {name: (6, False) for name in hk.CLEANERS}
+    load["Asha"], load["Ravi"] = (10, False), (2, False)
+
+    assert hk.suggest_cleaner(room, load) == "Ravi"  # Asha is 8 above Ravi; Ravi is least busy
+
+
+def test_among_equally_free_cleaners_the_nearest_floor_wins():
+    room = make_room("108", status_changed_at=utcnow())
+    load = {name: (2, False) for name in hk.CLEANERS}
+    load["Asha"], load["Neha"], load["Imran"] = (10, False), (6, False), (6, False)  # floaters overloaded too
+
+    assert hk.suggest_cleaner(room, load) == "Ravi"  # floor 2 is nearest to floor 1
+
+
+def test_if_everyone_is_busy_the_floor_cleaner_still_wins():
+    room = make_room("108", status_changed_at=utcnow())
+    load = {name: (9, False) for name in hk.CLEANERS}
+    load["Asha"] = (10, False)
+
+    assert hk.suggest_cleaner(room, load) == "Asha"  # only 1 above the rest: not overloaded
 
 
 def test_between_floaters_the_least_busy_one_is_suggested():

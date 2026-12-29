@@ -227,8 +227,11 @@ guest has checked out. Cleaners are never idle, so a priority job does not wait 
 orders each queue by priority, then ready-by, then age, so 302 goes straight to the top of Meena's list. Countdowns
 ("Ready by 12:00, 1h 40m left") turn red when overdue or under 45 minutes. Checking in the next guest clears it.
 
-**"Who should take it?"** `suggest_cleaner()`: someone whose home floor it is, then a floater, then anyone; within
-those, someone not already on a priority job, then the fewest open jobs. Each of the 12 cleaners has a home floor
+**"Who should take it?"** `suggest_cleaner()`: fair first. Anyone more than 3 jobs (`MAX_GAP`) above the least busy
+cleaner is skipped unless everyone is. Then someone whose home floor it is, then a floater, then the nearest floor;
+within those, someone not already on a priority job, then the fewest open jobs. **Checkout assigns the new job to that
+cleaner automatically** (`auto_assign()`, with a notice and an "Auto-assign" entry in the room's history); the manager
+can still move it. Set `AUTO_ASSIGN=0` to go back to suggestions only. Each of the 12 cleaners has a home floor
 (two float). A cleaner's own Needs attention tab shows their urgent work plus urgent rooms nobody has on their floor,
 with a big "Take" button; taking work someone else already has is refused.
 

@@ -52,6 +52,7 @@ CHECK_IN_TIME = time(14, 0)          # a guest arriving today expects the room b
 DIRTY_TOO_LONG = timedelta(hours=2)  # a dirty room nobody has finished after this long
 AT_RISK = timedelta(minutes=45)      # less than this left before a deadline
 ESCALATE_AFTER = timedelta(minutes=15)   # overdue this long: top of the manager's list, offered to someone else
+AUTO_ASSIGN = os.getenv("AUTO_ASSIGN", "1") != "0"  # checkout gives the job to someone at once
 MAX_GAP = 3  # a cleaner this many jobs above the least busy one gets no new rooms (fairness)
 TAKE_BACK_AFTER = timedelta(minutes=30)  # overdue this long: a free cleaner may take it even from the one holding it
 PRIORITY_RANK = {Priority.urgent: 0, Priority.high: 1, Priority.normal: 2}
@@ -110,13 +111,30 @@ def check_out(session: Session, room: Room, at: datetime, actor: str = "Manager"
         if task.kind in (TaskKind.request, TaskKind.note):
             task.status = TaskStatus.done
             task.completed_at = at
+    new_task = None
     if not open_tasks(session, room.number, TaskKind.cleaning):
-        session.add(Task(room_number=room.number, kind=TaskKind.cleaning, title="Clean the room", created_at=at))
+        new_task = Task(room_number=room.number, kind=TaskKind.cleaning, title="Clean the room", created_at=at)
+        session.add(new_task)
     _set_status(room, RoomStatus.dirty, at)
     room.guest_name = None
     room.departs_on = None
     room.cleaned_by = None
     log(session, room.number, "checked_out", at, actor=actor)
+    if new_task is not None and AUTO_ASSIGN:
+        auto_assign(session, room, new_task, at)
+
+
+def auto_assign(session: Session, room: Room, task: Task, at: datetime) -> str | None:
+    """Give a new cleaning job straight to the fairest cleaner (suggest_cleaner), no manager needed.
+    Off-duty cleaners are skipped. The cleaner gets a notice; the Activity log says it was automatic."""
+    session.flush()
+    who = suggest_cleaner(room, workload(session), off_duty(session, at))
+    if who is None:
+        return None  # everyone is off duty: it stays in "Nobody on it" for the manager
+    task.assignee = who
+    log(session, room.number, "assigned", at, actor="Auto-assign", cleaner=who, task=task)
+    session.add(Notice(cleaner=who, text=f"Room {room.number} is yours now: it was just checked out.", created_at=at))
+    return who
 
 
 def check_in(session: Session, room: Room, at: datetime, guest_name: str | None = None, actor: str = "Manager") -> None:
